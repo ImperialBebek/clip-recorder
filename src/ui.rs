@@ -83,40 +83,86 @@ fn sync_selection(ui: &Library) {
 /// Left edge of the card grid, matching the 24 px padding in `library.slint`.
 const GRID_PAD: f32 = 24.0;
 
-/// Grid geometry in logical pixels, as laid out in `library.slint`.
-#[derive(Clone, Copy)]
+/// Grid geometry in logical pixels, mirroring the rendered card rects in
+/// `library.slint`.
 struct Grid {
     card_w: f32,
-    card_h: f32,
     gap: f32,
     cols: usize,
-    count: usize,
+    from_w: f32,
+    from_cols: usize,
+    u: f32,
+    /// Per visible card: the slot it glides from (`prev` when use_prev, else its
+    /// own index), -1 = new card.
+    from: Vec<i32>,
 }
 
 impl Grid {
-    /// The card under a point, if the point is on a card and not in a gap.
-    fn hit(&self, x: f32, y: f32) -> Option<usize> {
-        let (cx, cy) = (x - GRID_PAD, y);
-        if cx < 0.0 || cy < 0.0 {
-            return None;
+    fn new<M>(layout: &GridLayout, model: &M) -> Grid
+    where
+        M: Model<Data = ClipCard> + ?Sized,
+    {
+        Grid {
+            card_w: layout.card_w,
+            gap: layout.gap,
+            cols: (layout.cols.max(1)) as usize,
+            from_w: layout.from_w,
+            from_cols: (layout.from_cols.max(1)) as usize,
+            u: layout.u,
+            from: (0..model.row_count())
+                .map(|i| {
+                    if layout.use_prev {
+                        model.row_data(i).map_or(-1, |c| c.prev)
+                    } else {
+                        i as i32
+                    }
+                })
+                .collect(),
         }
-        let (col, row) = (
-            (cx / (self.card_w + self.gap)) as usize,
-            (cy / (self.card_h + self.gap)) as usize,
-        );
-        let in_card = cx - col as f32 * (self.card_w + self.gap) <= self.card_w
-            && cy - row as f32 * (self.card_h + self.gap) <= self.card_h;
-        let i = row * self.cols + col;
-        (col < self.cols && in_card && i < self.count).then_some(i)
     }
 
-    /// Every card a rectangle (x0, y0)-(x1, y1) touches.
+    fn height(width: f32) -> f32 {
+        width * 9.0 / 16.0 + 34.0
+    }
+
+    /// The rendered rect of card `i`: its from/to slot lerped by `u`, exactly
+    /// as in `library.slint`.
+    fn rect(&self, i: usize) -> (f32, f32, f32, f32) {
+        let card_h = Self::height(self.card_w);
+        let from_h = Self::height(self.from_w);
+        let to_x = GRID_PAD + (i % self.cols) as f32 * (self.card_w + self.gap);
+        let to_y = (i / self.cols) as f32 * (card_h + self.gap);
+        let f = self.from.get(i).copied().unwrap_or(-1);
+        let (from_x, from_y, from_w) = if f >= 0 {
+            let f = f as usize;
+            (
+                GRID_PAD + (f % self.from_cols) as f32 * (self.from_w + self.gap),
+                (f / self.from_cols) as f32 * (from_h + self.gap),
+                self.from_w,
+            )
+        } else {
+            (to_x, to_y + 8.0, self.card_w)
+        };
+        let x = from_x + (to_x - from_x) * self.u;
+        let y = from_y + (to_y - from_y) * self.u;
+        let w = from_w + (self.card_w - from_w) * self.u;
+        (x, y, w, Self::height(w))
+    }
+
+    /// The rendered card under a point, scanning topmost cards first.
+    fn hit(&self, x: f32, y: f32) -> Option<usize> {
+        (0..self.from.len()).rev().find(|&i| {
+            let (cx, cy, w, h) = self.rect(i);
+            x >= cx && x <= cx + w && y >= cy && y <= cy + h
+        })
+    }
+
+    /// Every rendered card rect a rectangle (x0, y0)-(x1, y1) touches.
     fn band(&self, x0: f32, y0: f32, x1: f32, y1: f32) -> Vec<usize> {
-        (0..self.count)
+        (0..self.from.len())
             .filter(|&i| {
-                let left = GRID_PAD + (i % self.cols) as f32 * (self.card_w + self.gap);
-                let top = (i / self.cols) as f32 * (self.card_h + self.gap);
-                left < x1 && left + self.card_w > x0 && top < y1 && top + self.card_h > y0
+                let (left, top, w, h) = self.rect(i);
+                left < x1 && left + w > x0 && top < y1 && top + h > y0
             })
             .collect()
     }
@@ -1016,7 +1062,7 @@ pub fn library() -> Result<()> {
             ui.set_header_title(title.into());
             ui.set_games(ModelRc::new(VecModel::from(chips)));
             ui.set_total_count(cards.len() as i32);
-            let visible: Vec<ClipCard> = cards
+            let mut visible: Vec<ClipCard> = cards
                 .iter()
                 .filter(|c| (gf.is_empty() || c.game == gf) && (!exported || c.exported))
                 .cloned()
@@ -1041,6 +1087,28 @@ pub fn library() -> Result<()> {
                 }
                 .into(),
             );
+            // Same list as before (a thumbnail or icon update): keep the old
+            // `prev` so a running glide isn't cut short. Otherwise point each
+            // card at its old slot and start a new glide.
+            let old = ui.get_clips();
+            let old_paths: Vec<SharedString> = old.iter().map(|c| c.path).collect();
+            if old_paths.len() == visible.len()
+                && old_paths.iter().zip(&visible).all(|(o, c)| *o == c.path)
+            {
+                for (c, o) in visible.iter_mut().zip(old.iter()) {
+                    c.prev = o.prev;
+                }
+            } else {
+                for c in visible.iter_mut() {
+                    c.prev = old_paths
+                        .iter()
+                        .position(|o| *o == c.path)
+                        .map_or(-1, |i| i as i32);
+                }
+                ui.set_grid_from_cols(0);
+                ui.set_grid_use_prev(true);
+                ui.set_grid_phase(!ui.get_grid_phase());
+            }
             ui.set_clips(ModelRc::new(VecModel::from(visible)));
             if ui.get_clips().row_count() == 0 {
                 ui.set_select_mode(false);
@@ -1228,6 +1296,7 @@ pub fn library() -> Result<()> {
                         exported: c.exported,
                         icon: info.and_then(|g| g.icon.clone()).unwrap_or_default(),
                         size: format!("{} MB", (c.bytes + 500_000) / 1_000_000).into(),
+                        prev: -1,
                     }
                 })
                 .collect();
@@ -1342,15 +1411,10 @@ pub fn library() -> Result<()> {
         let weak = ui.as_weak();
         let anchor = anchor.clone();
         let open_clip = open_clip.clone();
-        ui.on_grid_click(move |x, y, w, h, gap, cols, ctrl, shift| {
+        ui.on_grid_click(move |layout, x, y, ctrl, shift| {
             let Some(ui) = weak.upgrade() else { return };
-            let grid = Grid {
-                card_w: w,
-                card_h: h,
-                gap,
-                cols: cols.max(1) as usize,
-                count: ui.get_clips().row_count(),
-            };
+            let model = ui.get_clips();
+            let grid = Grid::new(&layout, &model);
             let Some(i) = grid.hit(x, y) else { return };
             if shift {
                 ui.set_select_mode(true);
@@ -1385,15 +1449,10 @@ pub fn library() -> Result<()> {
     {
         let weak = ui.as_weak();
         let base = base.clone();
-        ui.on_band_select(move |x0, y0, x1, y1, w, h, gap, cols| {
+        ui.on_band_select(move |layout, x0, y0, x1, y1| {
             let Some(ui) = weak.upgrade() else { return };
-            let grid = Grid {
-                card_w: w,
-                card_h: h,
-                gap,
-                cols: cols.max(1) as usize,
-                count: ui.get_clips().row_count(),
-            };
+            let model = ui.get_clips();
+            let grid = Grid::new(&layout, &model);
             let hits = grid.band(x0, y0, x1, y1);
             let base = base.borrow();
             map_selection(&ui, |n, _| {
@@ -2050,13 +2109,16 @@ mod tests {
     }
 
     fn grid() -> Grid {
-        // 3 columns of 100x60 cards, 10 px apart, 7 cards.
+        // 3 columns of 100 px wide cards, 10 px apart, 7 cards. Card height
+        // derives from the width: 100*9/16 + 34 = 90.25.
         Grid {
             card_w: 100.0,
-            card_h: 60.0,
             gap: 10.0,
             cols: 3,
-            count: 7,
+            from_w: 100.0,
+            from_cols: 3,
+            u: 1.0,
+            from: (0..7).collect(),
         }
     }
 
@@ -2065,21 +2127,21 @@ mod tests {
         let g = grid();
         assert_eq!(g.hit(30.0, 10.0), Some(0));
         assert_eq!(g.hit(24.0 + 110.0 + 5.0, 10.0), Some(1));
-        assert_eq!(g.hit(24.0 + 5.0, 70.0 + 5.0), Some(3));
+        assert_eq!(g.hit(24.0 + 5.0, 100.25 + 5.0), Some(3));
         assert_eq!(g.hit(24.0 + 105.0, 10.0), None, "gap between columns");
-        assert_eq!(g.hit(30.0, 65.0), None, "gap between rows");
+        assert_eq!(g.hit(30.0, 95.0), None, "gap between rows");
         assert_eq!(g.hit(10.0, 10.0), None, "left padding");
         assert_eq!(
-            g.hit(24.0 + 5.0, 140.0 + 70.0 + 5.0),
+            g.hit(24.0 + 5.0, 200.5 + 100.25 + 5.0),
             None,
             "past the last row"
         );
         assert_eq!(
-            g.hit(24.0 + 110.0 + 5.0, 140.0 + 5.0),
+            g.hit(24.0 + 110.0 + 5.0, 200.5 + 5.0),
             None,
             "empty slot after card 6"
         );
-        assert_eq!(g.hit(24.0 + 5.0, 140.0 + 5.0), Some(6));
+        assert_eq!(g.hit(24.0 + 5.0, 200.5 + 5.0), Some(6));
     }
 
     #[test]
@@ -2088,8 +2150,70 @@ mod tests {
         // Covers the right half of card 0 and the left half of card 1, top row only.
         assert_eq!(g.band(80.0, 10.0, 160.0, 20.0), vec![0, 1]);
         // Dragging down through the first column.
-        assert_eq!(g.band(30.0, 10.0, 40.0, 150.0), vec![0, 3, 6]);
+        assert_eq!(g.band(30.0, 10.0, 40.0, 210.0), vec![0, 3, 6]);
         // Only the gap: nothing.
         assert!(g.band(125.0, 10.0, 130.0, 20.0).is_empty());
+    }
+
+    #[test]
+    fn hit_tracks_cards_mid_filter_glide() {
+        // One column, filtering out A leaves [B, C] gliding from slots 1 and 2.
+        // At u = 0.5 B renders at y 50.125..140.375 and C at 150.375..240.625.
+        let g = Grid {
+            card_w: 100.0,
+            gap: 10.0,
+            cols: 1,
+            from_w: 100.0,
+            from_cols: 1,
+            u: 0.5,
+            from: vec![1, 2],
+        };
+        assert_eq!(
+            g.hit(50.0, 120.0),
+            Some(0),
+            "mid-glide B, destination row 1"
+        );
+        assert_eq!(g.hit(50.0, 200.0), Some(1), "mid-glide C");
+        assert_eq!(g.band(30.0, 50.0, 60.0, 141.0), vec![0]);
+    }
+
+    #[test]
+    fn new_card_starts_below_its_slot() {
+        let g = Grid {
+            card_w: 100.0,
+            gap: 10.0,
+            cols: 1,
+            from_w: 100.0,
+            from_cols: 1,
+            u: 0.0,
+            from: vec![-1],
+        };
+        assert_eq!(g.hit(50.0, 4.0), None, "top of the destination slot");
+        assert_eq!(g.hit(50.0, 9.0), Some(0), "8 px down where the card starts");
+    }
+
+    #[test]
+    fn column_change_uses_the_old_layout_at_zero() {
+        // 2 columns of 50 px cards gliding toward 3 columns of 100 px cards.
+        let g = Grid {
+            card_w: 100.0,
+            gap: 10.0,
+            cols: 3,
+            from_w: 50.0,
+            from_cols: 2,
+            u: 0.0,
+            from: (0..4).collect(),
+        };
+        assert_eq!(
+            g.hit(90.0, 10.0),
+            Some(1),
+            "old column 1, destination card 0"
+        );
+        assert_eq!(
+            g.hit(30.0, 75.0),
+            Some(2),
+            "old second row, still destination card 0"
+        );
+        assert_eq!(g.hit(250.0, 10.0), None, "destination-only slot");
     }
 }

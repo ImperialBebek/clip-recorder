@@ -13,6 +13,19 @@ export struct ClipCard {
     icon: image,
     initial: string,
     size: string,
+    // Index in the previously shown list, -1 if it just appeared; the grid
+    // glides each card from there when the list changes.
+    prev: int,
+}
+
+export struct GridLayout {
+    card-w: length,
+    gap: length,
+    cols: int,
+    from-w: length,
+    from-cols: int,
+    use-prev: bool,
+    u: float,
 }
 
 export struct GameChip {
@@ -621,9 +634,9 @@ export component Library inherits Window {
     // Ctrl or Shift is down: show the selection circles as a hint.
     in-out property <bool> mod-held;
     in property <int> selected-count;
-    callback grid-click(length, length, length, length, length, int, bool, bool);
+    callback grid-click(GridLayout, length, length, bool, bool);
     callback band-start(bool);
-    callback band-select(length, length, length, length, length, length, length, int);
+    callback band-select(GridLayout, length, length, length, length);
     callback toggle-select-mode();
     callback select-all(bool);
     // Trash: selected cards, or the clip open in the player.
@@ -709,6 +722,18 @@ export component Library inherits Window {
     property <float> pop-t: popover ? 1 : 0;
     animate pop-t { duration: popover ? 180ms : 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
     changed popover => { if popover { root.load-mics(); } }
+    in-out property <bool> sidebar-open: true;
+    // Flipped by Rust whenever the visible list changes. `grid-t` heads for
+    // the new phase, so `grid-u` runs 0 -> 1 without having to reset first.
+    in-out property <bool> grid-phase;
+    // 0 means the previous layout used the current column count.
+    in-out property <int> grid-from-cols;
+    // True glides from `prev` after a filter change; false glides from each
+    // card's own index after a column-count change.
+    in-out property <bool> grid-use-prev;
+    property <float> grid-t: grid-phase ? 1 : 0;
+    animate grid-t { duration: 280ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    property <float> grid-u: grid-phase ? grid-t : 1 - grid-t;
 
     title: "Clips";
     preferred-width: 960px;
@@ -764,6 +789,10 @@ export component Library inherits Window {
                 if select-mode { root.toggle-select-mode(); } else if popover { popover = false; } else { root.close-window(); }
                 return accept;
             }
+            if total-count > 0 && e.modifiers.control && (e.text == "b" || e.text == "B") && !e.repeat {
+                root.sidebar-open = !root.sidebar-open;
+                return accept;
+            }
             if clips.length > 0 && e.modifiers.control && (e.text == "a" || e.text == "A") && !popover {
                 root.select-all(false);
                 return accept;
@@ -785,9 +814,10 @@ export component Library inherits Window {
                 height: 52px;
                 TouchArea { pointer-event(e) => { if e.kind == PointerEventKind.down && e.button == PointerEventButton.left { root.drag(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); } } }
                 HorizontalLayout {
-                    padding-left: 20px;
+                    padding-left: !root.player-open && root.total-count > 0 ? 12px : 20px;
                     padding-right: 12px;
                     spacing: 12px;
+                    if !root.player-open && root.total-count > 0: IconButton { y: (parent.height - self.height) / 2; icon: "sidebar"; active: !root.sidebar-open; clicked => { root.sidebar-open = !root.sidebar-open; } }
                     if root.player-open: IconButton { y: (parent.height - self.height) / 2; icon: "back"; clicked => { root.player-back(); } }
                     if !root.player-open: RecordMark { size: 16px; y: (parent.height - 16px) / 2; }
                     if root.player-open && root.player-icon.width > 0: Rectangle {
@@ -824,9 +854,13 @@ export component Library inherits Window {
                 vertical-stretch: 1;
                 // The game sidebar; the empty library stays full-width.
                 if total-count > 0: Rectangle {
-                    width: 248px;
+                    width: root.sidebar-open ? 248px : 0px;
+                    animate width { duration: root.sidebar-open ? 220ms : 180ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+                    clip: true;
                     background: Theme.bg;
                     VerticalLayout {
+                        x: 0;
+                        width: 248px;
                         padding-top: 14px;
                         padding-left: 10px;
                         padding-right: 10px;
@@ -953,21 +987,51 @@ export component Library inherits Window {
                     property <int> cols: max(1, floor((self.width - 48px + gap) / (260px + gap)));
                     property <length> card-width: (self.width - 48px - (cols - 1) * gap) / cols;
                     property <length> card-height: card-width * 9 / 16 + 34px;
-                    property <int> hover-col: floor((grid.mouse-x - 24px) / (card-width + gap));
-                    property <int> hover-row: floor(grid.mouse-y / (card-height + gap));
-                    property <int> hover-index: grid.has-hover && !grid.dragging && hover-col >= 0 && hover-col < cols
+                    property <int> fc: root.grid-from-cols > 0 ? root.grid-from-cols : cols;
+                    property <length> from-width: (self.width - 48px - (fc - 1) * gap) / fc;
+                    property <length> from-height: from-width * 9 / 16 + 34px;
+                    property <int> shown-cols;
+                    init => { shown-cols = cols; }
+                    changed cols => {
+                        root.grid-from-cols = shown-cols;
+                        root.grid-use-prev = false;
+                        root.grid-phase = !root.grid-phase;
+                        shown-cols = cols;
+                    }
+                    property <GridLayout> layout: {
+                        card-w: card-width,
+                        gap: gap,
+                        cols: cols,
+                        from-w: from-width,
+                        from-cols: fc,
+                        use-prev: root.grid-use-prev,
+                        u: root.grid-u,
+                    };
+                    // Cursor-only destination hit test: once `grid-u` is 1 the
+                    // destination slots are the rendered rects, and during the
+                    // glide every grid point gets the pointer.
+                    property <int> cursor-col: floor((grid.mouse-x - 24px) / (card-width + gap));
+                    property <int> cursor-row: floor(grid.mouse-y / (card-height + gap));
+                    property <bool> on-card: grid.has-hover && !grid.dragging && cursor-col >= 0 && cursor-col < cols
                         && mod(grid.mouse-x - 24px, card-width + gap) <= card-width
                         && mod(grid.mouse-y, card-height + gap) <= card-height
-                        && hover-row * cols + hover-col < clips.length ? hover-row * cols + hover-col : -1;
+                        && cursor-row * cols + cursor-col < clips.length;
                     interactive: false;
                     content-height: ceil(clips.length / cols) * (card-height + gap) + 8px;
                     for c[i] in clips: Card {
-                        x: 24px + mod(i, cols) * (card-width + gap);
-                        y: floor(i / cols) * (card-height + gap);
-                        width: card-width;
+                        property <int> f: root.grid-use-prev ? c.prev : i;
+                        property <length> to-x: 24px + mod(i, cols) * (card-width + gap);
+                        property <length> to-y: floor(i / cols) * (card-height + gap);
+                        property <length> from-x: f >= 0 ? 24px + mod(f, fc) * (from-width + gap) : to-x;
+                        property <length> from-y: f >= 0 ? floor(f / fc) * (from-height + gap) : to-y + 8px;
+                        property <length> from-w: f >= 0 ? from-width : card-width;
+                        x: from-x + (to-x - from-x) * root.grid-u;
+                        y: from-y + (to-y - from-y) * root.grid-u;
+                        width: from-w + (card-width - from-w) * root.grid-u;
+                        opacity: f >= 0 ? 1 : root.grid-u;
                         item: c;
                         show-check: root.select-mode || (root.mod-held && fs.has-focus);
-                        hovered: i == parent.hover-index;
+                        hovered: grid.has-hover && !grid.dragging && grid.mouse-x >= self.x && grid.mouse-x <= self.x + self.width && grid.mouse-y >= self.y && grid.mouse-y <= self.y + self.height;
                     }
                     // One touch area for the whole grid: click, Ctrl/Shift+click and drag-to-select.
                     grid := TouchArea {
@@ -980,7 +1044,7 @@ export component Library inherits Window {
                         y: 0;
                         width: parent.width;
                         height: max(parent.content-height, parent.height);
-                        mouse-cursor: parent.hover-index >= 0 ? pointer : default;
+                        mouse-cursor: parent.on-card || root.grid-u < 1 ? pointer : default;
                         pointer-event(e) => {
                             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                                 self.press-x = self.mouse-x;
@@ -992,7 +1056,7 @@ export component Library inherits Window {
                                 if self.dragging {
                                     self.dragging = false;
                                 } else {
-                                    root.grid-click(self.mouse-x, self.mouse-y, parent.card-width, parent.card-height, parent.gap, parent.cols, e.modifiers.control, e.modifiers.shift);
+                                    root.grid-click(parent.layout, self.mouse-x, self.mouse-y, e.modifiers.control, e.modifiers.shift);
                                 }
                             } else if e.kind == PointerEventKind.cancel {
                                 self.dragging = false;
@@ -1003,11 +1067,16 @@ export component Library inherits Window {
                                 self.dragging = true;
                                 root.band-start(self.extend);
                             }
+                            self.select-band();
+                        }
+                        function select-band() {
                             if self.dragging {
-                                root.band-select(min(self.press-x, self.mouse-x), min(self.press-y, self.mouse-y), max(self.press-x, self.mouse-x), max(self.press-y, self.mouse-y), parent.card-width, parent.card-height, parent.gap, parent.cols);
+                                root.band-select(parent.layout, min(self.press-x, self.mouse-x), min(self.press-y, self.mouse-y), max(self.press-x, self.mouse-x), max(self.press-y, self.mouse-y));
                             }
                         }
                     }
+                    // Cards can glide under a box held still, so re-select as the layout moves too.
+                    changed layout => { grid.select-band(); }
                     if grid.dragging: Rectangle {
                         x: min(grid.press-x, grid.mouse-x);
                         y: min(grid.press-y, grid.mouse-y);
