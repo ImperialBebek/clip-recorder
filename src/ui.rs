@@ -1016,7 +1016,7 @@ pub fn library() -> Result<()> {
             ui.set_header_title(title.into());
             ui.set_games(ModelRc::new(VecModel::from(chips)));
             ui.set_total_count(cards.len() as i32);
-            let visible: Vec<ClipCard> = cards
+            let mut visible: Vec<ClipCard> = cards
                 .iter()
                 .filter(|c| (gf.is_empty() || c.game == gf) && (!exported || c.exported))
                 .cloned()
@@ -1041,6 +1041,26 @@ pub fn library() -> Result<()> {
                 }
                 .into(),
             );
+            // Same list as before (a thumbnail or icon update): keep the old
+            // `prev` so a running glide isn't cut short. Otherwise point each
+            // card at its old slot and start a new glide.
+            let old = ui.get_clips();
+            let old_paths: Vec<SharedString> = old.iter().map(|c| c.path).collect();
+            if old_paths.len() == visible.len()
+                && old_paths.iter().zip(&visible).all(|(o, c)| *o == c.path)
+            {
+                for (c, o) in visible.iter_mut().zip(old.iter()) {
+                    c.prev = o.prev;
+                }
+            } else {
+                for c in visible.iter_mut() {
+                    c.prev = old_paths
+                        .iter()
+                        .position(|o| *o == c.path)
+                        .map_or(-1, |i| i as i32);
+                }
+                ui.set_grid_phase(!ui.get_grid_phase());
+            }
             ui.set_clips(ModelRc::new(VecModel::from(visible)));
             if ui.get_clips().row_count() == 0 {
                 ui.set_select_mode(false);
@@ -1228,6 +1248,7 @@ pub fn library() -> Result<()> {
                         exported: c.exported,
                         icon: info.and_then(|g| g.icon.clone()).unwrap_or_default(),
                         size: format!("{} MB", (c.bytes + 500_000) / 1_000_000).into(),
+                        prev: -1,
                     }
                 })
                 .collect();
