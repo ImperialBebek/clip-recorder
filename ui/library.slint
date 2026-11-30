@@ -1067,11 +1067,16 @@ export component Library inherits Window {
                                 self.dragging = true;
                                 root.band-start(self.extend);
                             }
+                            self.select-band();
+                        }
+                        function select-band() {
                             if self.dragging {
                                 root.band-select(parent.layout, min(self.press-x, self.mouse-x), min(self.press-y, self.mouse-y), max(self.press-x, self.mouse-x), max(self.press-y, self.mouse-y));
                             }
                         }
                     }
+                    // Cards can glide under a box held still, so re-select as the layout moves too.
+                    changed layout => { grid.select-band(); }
                     if grid.dragging: Rectangle {
                         x: min(grid.press-x, grid.mouse-x);
                         y: min(grid.press-y, grid.mouse-y);
