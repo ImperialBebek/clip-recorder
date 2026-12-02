@@ -56,18 +56,13 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-/// A token for a private repository: `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`.
+/// An optional GitHub token, only from `CLIP_RECORDER_GITHUB_TOKEN`. The
+/// repository is public, so the check works without one; the variable exists
+/// for rate-limited networks. Nothing else (`GITHUB_TOKEN`, `gh`) is read.
 fn token() -> Option<String> {
-    for var in ["GITHUB_TOKEN", "GH_TOKEN"] {
-        if let Ok(t) = std::env::var(var) {
-            if !t.trim().is_empty() {
-                return Some(t.trim().to_owned());
-            }
-        }
-    }
-    let out = Command::new("gh").args(["auth", "token"]).output().ok()?;
-    let t = String::from_utf8_lossy(&out.stdout).trim().to_owned();
-    (out.status.success() && !t.is_empty()).then_some(t)
+    let t = std::env::var("CLIP_RECORDER_GITHUB_TOKEN").ok()?;
+    let t = t.trim();
+    (!t.is_empty()).then(|| t.to_owned())
 }
 
 fn curl(url: &str, accept: &str, out: Option<&Path>) -> Result<Vec<u8>> {
@@ -100,10 +95,7 @@ fn curl(url: &str, accept: &str, out: Option<&Path>) -> Result<Vec<u8>> {
     if !res.status.success() {
         let err = String::from_utf8_lossy(&res.stderr);
         if err.contains("404") {
-            bail!(
-                "no published release at github.com/{REPO} (for a private repository, \
-                 set GITHUB_TOKEN or log in with `gh auth login`)"
-            );
+            bail!("no published release at github.com/{REPO}");
         }
         bail!("download failed: {}", err.trim());
     }
