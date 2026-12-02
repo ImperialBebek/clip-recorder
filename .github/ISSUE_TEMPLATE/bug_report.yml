@@ -37,6 +37,7 @@ body:
     id: status
     attributes:
       label: Output of `clip-recorder status`
+      description: Replace your home folder or username in any paths (e.g. `output_abs`) before posting, since issues are public.
       render: text
   - type: textarea
     id: logs
