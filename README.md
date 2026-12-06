@@ -14,13 +14,13 @@ Lightweight game clip recorder for Linux, written in Rust. It keeps the last 30 
 
 - Linux on **x86_64** only. Windows and macOS are not supported.
 - PipeWire, `xdg-desktop-portal` with a backend for your desktop, and GStreamer 1.20+ with the plugins listed in [Installing](docs/installing.md#dependencies).
-- **Tested on:** KDE Plasma on Arch-based distros (CachyOS) with an AMD GPU. Other setups (GNOME, Hyprland, Sway, NVIDIA, Intel, Debian/Ubuntu/Fedora) should work but have had far less testing. If something breaks, please [open an issue](https://github.com/ImperialBebek/flick/issues/new/choose) with your distro, desktop and GPU.
+- **Tested on:** KDE Plasma on Arch-based distros (CachyOS) with an AMD GPU. Other setups (GNOME, Hyprland, Sway, NVIDIA, Intel, Debian/Ubuntu/Fedora) should work but have had far less testing. If something breaks, please [open an issue](https://github.com/ImperialBebek/flick-clip/issues/new/choose) with your distro, desktop and GPU.
 
 <!-- TODO(maintainer): confirm the "Tested on" line matches the setups you have actually run. -->
 
 ## Install
 
-Download `flick-x86_64-linux.tar.gz` (or the AppImage) from the [latest release](https://github.com/ImperialBebek/flick/releases/latest):
+Download `flick-x86_64-linux.tar.gz` (or the AppImage) from the [latest release](https://github.com/ImperialBebek/flick-clip/releases/latest):
 
 ```sh
 tar -xzf flick-x86_64-linux.tar.gz
