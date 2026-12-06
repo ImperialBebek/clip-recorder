@@ -600,28 +600,62 @@ pub fn notify(title: &str, body: &str) {
     }
 }
 
-/// Two-note chime on the default sink, so a save is audible without looking.
+/// A short "blip" on the default sink, so a save is audible without looking.
 fn play_click() {
-    for freq in [880, 1320] {
-        play_tone(freq, 9);
-    }
-}
-
-/// A sine tone of `buffers` x 10 ms.
-fn play_tone(freq: u32, buffers: u32) {
+    let samples = blip_samples();
     let Ok(p) = gst::parse::launch(&format!(
-        "audiotestsrc wave=sine freq={freq} volume=0.2 num-buffers={buffers} samplesperbuffer=441 ! audio/x-raw,rate=44100 ! autoaudiosink"
+        "appsrc name=src format=time ! audio/x-raw,format=S16LE,rate={BLIP_RATE},channels=1,layout=interleaved ! audioconvert ! audioresample ! autoaudiosink"
     )) else {
         return;
     };
-    let _ = p.set_state(gst::State::Playing);
-    if let Some(bus) = p.bus() {
-        bus.timed_pop_filtered(
-            gst::ClockTime::from_seconds(1),
-            &[gst::MessageType::Eos, gst::MessageType::Error],
-        );
+    let Some(pipeline) = p.downcast_ref::<gst::Pipeline>() else {
+        return;
+    };
+    let Some(src) = pipeline
+        .by_name("src")
+        .and_then(|e| e.downcast::<gstreamer_app::AppSrc>().ok())
+    else {
+        return;
+    };
+    src.set_caps(Some(
+        &gst::Caps::builder("audio/x-raw")
+            .field("format", "S16LE")
+            .field("rate", BLIP_RATE as i32)
+            .field("channels", 1i32)
+            .field("layout", "interleaved")
+            .build(),
+    ));
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    let _ = pipeline.set_state(gst::State::Playing);
+    if src.push_buffer(gst::Buffer::from_slice(bytes)).is_ok() {
+        let _ = src.end_of_stream();
+        if let Some(bus) = pipeline.bus() {
+            bus.timed_pop_filtered(
+                gst::ClockTime::from_seconds(2),
+                &[gst::MessageType::Eos, gst::MessageType::Error],
+            );
+        }
     }
-    let _ = p.set_state(gst::State::Null);
+    let _ = pipeline.set_state(gst::State::Null);
+}
+
+const BLIP_RATE: u32 = 44_100;
+
+/// 90 ms sine that glides from 1500 Hz down to 900 Hz and fades out fast:
+/// short and soft enough not to cut across game audio.
+fn blip_samples() -> Vec<i16> {
+    let n = (BLIP_RATE as f32 * 0.09) as usize;
+    let mut phase = 0f32;
+    (0..n)
+        .map(|i| {
+            let t = i as f32 / n as f32;
+            let freq = 1500.0 - 600.0 * t;
+            phase += std::f32::consts::TAU * freq / BLIP_RATE as f32;
+            let attack = (i as f32 / 220.0).min(1.0); // 5 ms ramp, no click
+            let env = attack * (1.0 - t).powi(2);
+            (phase.sin() * env * 0.25 * i16::MAX as f32) as i16
+        })
+        .collect()
 }
 
 fn open_path(p: &std::path::Path) {
@@ -1070,5 +1104,21 @@ mod tests {
         ];
         assert_eq!(pick_game(&wins, None).map(|g| g.0), Some("b".into()));
         assert_eq!(pick_game(&wins, Some("b")).map(|g| g.0), Some("a".into()));
+    }
+}
+
+#[cfg(test)]
+mod blip_tests {
+    use super::blip_samples;
+
+    #[test]
+    fn blip_is_short_audible_and_clipless() {
+        let s = blip_samples();
+        assert!(s.len() < 5_000, "under ~110 ms");
+        assert!(s.iter().any(|v| v.abs() > 1_000), "audible");
+        assert!(
+            s[0].abs() < 200 && s.last().unwrap().abs() < 200,
+            "starts and ends near silence"
+        );
     }
 }
