@@ -10,7 +10,7 @@ use anyhow::{bail, Context, Result};
 
 use crate::platform::ipc;
 
-const REPO: &str = "ImperialBebek/flick";
+const REPO: &str = "ImperialBebek/flick-clip";
 
 /// The release asset this copy wants: the AppImage when running as one, the
 /// install tarball otherwise.

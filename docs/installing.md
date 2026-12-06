@@ -2,7 +2,7 @@
 
 ## Prebuilt binary
 
-Download `flick-x86_64-linux.tar.gz` from the [latest release](https://github.com/ImperialBebek/flick/releases/latest), then:
+Download `flick-x86_64-linux.tar.gz` from the [latest release](https://github.com/ImperialBebek/flick-clip/releases/latest), then:
 
 ```sh
 tar -xzf flick-x86_64-linux.tar.gz
