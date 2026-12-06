@@ -24,4 +24,4 @@ Please include your distro, desktop/compositor, GPU, GStreamer version (`gst-ins
 
 ## Releasing (maintainer)
 
-Bump `version` in `Cargo.toml`, merge, then push a matching tag (`git tag v0.2.4 && git push origin v0.2.4`). The Release workflow builds and uploads the tarball and AppImage with checksums.
+Bump `version` in `Cargo.toml`, merge, then push a matching tag (`git tag v0.3.1 && git push origin v0.3.1`). The Release workflow builds and uploads the tarball and AppImage with checksums.
