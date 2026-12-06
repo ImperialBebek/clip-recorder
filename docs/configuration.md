@@ -21,7 +21,7 @@ output = ~/Videos/Clips
 hotkey = alt+s            # read at startup
 pause_without_game = false
 toast = true
-sound = true              # chime when a clip is saved
+sound = true              # short "blip" when a clip is saved
 check_updates = true      # daily release check
 ```
 
