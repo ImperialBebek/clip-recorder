@@ -612,30 +612,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "clip-recorder"
-version = "0.2.3"
-dependencies = [
- "anyhow",
- "ashpd",
- "evdev",
- "futures-util",
- "gstreamer",
- "gstreamer-app",
- "ksni",
- "lexopt",
- "libc",
- "serde_json",
- "slint",
- "slint-build",
- "smithay-client-toolkit 0.19.2",
- "tokio",
- "trash",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols-plasma",
-]
-
-[[package]]
 name = "clipboard-win"
 version = "5.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1152,6 +1128,30 @@ dependencies = [
  "crc32fast",
  "miniz_oxide 0.9.1",
  "zlib-rs",
+]
+
+[[package]]
+name = "flick-rec"
+version = "0.2.3"
+dependencies = [
+ "anyhow",
+ "ashpd",
+ "evdev",
+ "futures-util",
+ "gstreamer",
+ "gstreamer-app",
+ "ksni",
+ "lexopt",
+ "libc",
+ "serde_json",
+ "slint",
+ "slint-build",
+ "smithay-client-toolkit 0.19.2",
+ "tokio",
+ "trash",
+ "wayland-backend",
+ "wayland-client",
+ "wayland-protocols-plasma",
 ]
 
 [[package]]

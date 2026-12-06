@@ -431,7 +431,7 @@ mod tests {
         let start = snap_start(&keys, 2.3);
         // The fixture is ~5.7 s, so a mid-clip cut exercises the stop path.
         let end = src_dur - 1.0;
-        let out = std::env::temp_dir().join("clip-recorder-trim-test.mp4");
+        let out = std::env::temp_dir().join("flick-trim-test.mp4");
         let _ = std::fs::remove_file(&out);
         export(src, start, end, &[(1.0, false), (0.5, true)], &out).unwrap();
 
@@ -455,7 +455,7 @@ mod tests {
     fn exports_the_whole_clip() {
         let src = Path::new("/tmp/clip-play/test.mp4");
         let src_dur = crate::clips::mp4_seconds(src).unwrap();
-        let out = std::env::temp_dir().join("clip-recorder-trim-full.mp4");
+        let out = std::env::temp_dir().join("flick-trim-full.mp4");
         let _ = std::fs::remove_file(&out);
         export(src, 0.0, src_dur, &[(1.0, false), (1.0, false)], &out).unwrap();
         let secs = crate::clips::mp4_seconds(&out).unwrap();

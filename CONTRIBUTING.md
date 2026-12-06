@@ -12,7 +12,7 @@ cargo test
 cargo fmt --check
 ```
 
-`clip-recorder --test-source` records a test pattern instead of the screen, which is handy when you have no portal available.
+`flick --test-source` records a test pattern instead of the screen, which is handy when you have no portal available.
 
 ## Scope
 
@@ -20,7 +20,7 @@ The app is Linux and x86_64 only for now. The OS-specific code lives in `src/pla
 
 ## Reporting bugs
 
-Please include your distro, desktop/compositor, GPU, GStreamer version (`gst-inspect-1.0 --version`) and the output of `clip-recorder status`. Run with `GST_DEBUG=3` if the problem is capture or encoding.
+Please include your distro, desktop/compositor, GPU, GStreamer version (`gst-inspect-1.0 --version`) and the output of `flick status`. Run with `GST_DEBUG=3` if the problem is capture or encoding.
 
 ## Releasing (maintainer)
 

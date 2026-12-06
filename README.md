@@ -1,4 +1,4 @@
-# clip-recorder
+# Flick
 
 Lightweight game clip recorder for Linux, written in Rust. It keeps the last 30 to 120 seconds of your screen and audio in RAM as already-encoded video, and saves them to an MP4 when you press **Alt+S**. Nothing touches the disk until you save, and saving never re-encodes.
 
@@ -14,29 +14,29 @@ Lightweight game clip recorder for Linux, written in Rust. It keeps the last 30 
 
 - Linux on **x86_64** only. Windows and macOS are not supported.
 - PipeWire, `xdg-desktop-portal` with a backend for your desktop, and GStreamer 1.20+ with the plugins listed in [Installing](docs/installing.md#dependencies).
-- **Tested on:** KDE Plasma on Arch-based distros (CachyOS) with an AMD GPU. Other setups (GNOME, Hyprland, Sway, NVIDIA, Intel, Debian/Ubuntu/Fedora) should work but have had far less testing. If something breaks, please [open an issue](https://github.com/ImperialBebek/clip-recorder/issues/new/choose) with your distro, desktop and GPU.
+- **Tested on:** KDE Plasma on Arch-based distros (CachyOS) with an AMD GPU. Other setups (GNOME, Hyprland, Sway, NVIDIA, Intel, Debian/Ubuntu/Fedora) should work but have had far less testing. If something breaks, please [open an issue](https://github.com/ImperialBebek/flick/issues/new/choose) with your distro, desktop and GPU.
 
 <!-- TODO(maintainer): confirm the "Tested on" line matches the setups you have actually run. -->
 
 ## Install
 
-Download `clip-recorder-x86_64-linux.tar.gz` (or the AppImage) from the [latest release](https://github.com/ImperialBebek/clip-recorder/releases/latest):
+Download `flick-x86_64-linux.tar.gz` (or the AppImage) from the [latest release](https://github.com/ImperialBebek/flick/releases/latest):
 
 ```sh
-tar -xzf clip-recorder-x86_64-linux.tar.gz
-./clip-recorder/install.sh        # ~/.local/bin, app menu entry, autostart
-clip-recorder
+tar -xzf flick-x86_64-linux.tar.gz
+./flick/install.sh        # ~/.local/bin, app menu entry, autostart
+flick
 ```
 
 The binary uses your system GStreamer, so install its runtime plugins first (Arch: `gstreamer gst-plugins-base gst-plugins-good gst-plugins-bad gst-plugin-pipewire`). `install.sh` warns about missing pieces. Full per-distro package lists, AppImage notes and building from source: [docs/installing.md](docs/installing.md).
 
 **Heads-up, the two first-run snags:**
-- **Hotkey on Sway or GNOME older than 48:** Alt+S needs the `input` group (`sudo usermod -aG input $USER`, then log out and in), or bind `clip-recorder save` in your desktop. KDE, GNOME 48+ and Hyprland need nothing.
-- **Tray on GNOME:** needs the AppIndicator extension. Without it, use `clip-recorder library`.
+- **Hotkey on Sway or GNOME older than 48:** Alt+S needs the `input` group (`sudo usermod -aG input $USER`, then log out and in), or bind `flick save` in your desktop. KDE, GNOME 48+ and Hyprland need nothing.
+- **Tray on GNOME:** needs the AppIndicator extension. Without it, use `flick library`.
 
 ## Use
 
-Start `clip-recorder`, play, press **Alt+S**. The last minute is saved to `~/Videos/Clips/<Game>_<date>_<time>.mp4`. On the first run outside KDE, pick the monitor your games run on in the portal's picker; it is remembered after that.
+Start `flick`, play, press **Alt+S**. The last minute is saved to `~/Videos/Clips/<Game>_<date>_<time>.mp4`. On the first run outside KDE, pick the monitor your games run on in the portal's picker; it is remembered after that.
 
 Open the library from the tray icon or app menu to watch, trim, rename and delete clips, and to change quality, duration, audio tracks and microphone.
 
@@ -44,7 +44,7 @@ More: [usage and shortcuts](docs/usage.md) · [configuration](docs/configuration
 
 ## Privacy
 
-Everything stays on your machine. The only network access is an optional once-a-day check for a new release (one anonymous request to `api.github.com`; it sends nothing about you or your clips). Turn it off with `check_updates = false` in `~/.config/clip-recorder/config`.
+Everything stays on your machine. The only network access is an optional once-a-day check for a new release (one anonymous request to `api.github.com`; it sends nothing about you or your clips). Turn it off with `check_updates = false` in `~/.config/flick/config`.
 
 ## Contributing
 

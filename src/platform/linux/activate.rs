@@ -1,5 +1,5 @@
 //! Focusing an already-mapped window: winit only consumes an XDG
-//! activation token at window-creation time, so a second `clip-recorder
+//! activation token at window-creation time, so a second `flick
 //! library` (or a tray double-click) hands its token to the open window
 //! over the library socket instead, and the window activates itself here.
 

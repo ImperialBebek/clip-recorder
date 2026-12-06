@@ -8,6 +8,13 @@ All notable changes to this project are listed here. The format follows
 
 First public release (planned as 0.3.0).
 
+### Changed (rename)
+- The app is now called **Flick**. The command is `flick`, the app menu entry, tray, socket and notifications use the new name, and release files are named `flick-x86_64-linux.tar.gz` and `flick-x86_64.AppImage`.
+- Settings (`~/.config/clip-recorder`), state and the thumbnail cache move to `flick` folders the first time it runs. Clips stay where they are.
+- Installs of 0.2.x update into Flick as usual: the release also carries copies under the old file names. Run `install.sh` from the new tarball once to replace the old menu and autostart entries. If you used a systemd unit or a compositor keybind, point them at `flick`. The environment variable is now `FLICK_GITHUB_TOKEN`.
+- The Alt+S shortcut registered through the desktop portal is registered again under the new app id, so you may be asked to confirm it once.
+- The crate is named `flick-rec` (the name `flick` is taken on crates.io); the binary is still `flick`.
+
 ### Added
 - Library redesign: a game sidebar (collapse it with the header button or Ctrl+B), game names and icons from Steam and `.desktop` files, and smooth transitions when the clip grid reflows.
 - Trim and export: cut a clip to a range and save it as a new MP4 without touching the original.
@@ -16,7 +23,7 @@ First public release (planned as 0.3.0).
 - MIT license, `CONTRIBUTING.md`, a bug report form, and a `docs/` folder (installing, usage, configuration, how it works, troubleshooting).
 
 ### Changed
-- The update check no longer reads `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`. It stays anonymous unless you set `CLIP_RECORDER_GITHUB_TOKEN` yourself.
+- The update check no longer reads `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`. It stays anonymous unless you set `FLICK_GITHUB_TOKEN` yourself.
 - The README is shorter; details moved to `docs/`.
 
 ### Fixed
@@ -70,10 +77,10 @@ First public release (planned as 0.3.0).
 - Screen capture through the xdg-desktop-portal ScreenCast API and PipeWire, with hardware encoder fallback.
 - Tray icon, clips library, release workflow, install script and updater.
 
-[Unreleased]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.3...HEAD
-[0.2.3]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.2...v0.2.3
-[0.2.2]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.1...v0.2.2
-[0.2.1]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.0...v0.2.1
-[0.2.0]: https://github.com/ImperialBebek/clip-recorder/compare/v0.1.1...v0.2.0
-[0.1.1]: https://github.com/ImperialBebek/clip-recorder/compare/v0.1.0...v0.1.1
-[0.1.0]: https://github.com/ImperialBebek/clip-recorder/releases/tag/v0.1.0
+[Unreleased]: https://github.com/ImperialBebek/flick/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/ImperialBebek/flick/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/ImperialBebek/flick/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/ImperialBebek/flick/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/ImperialBebek/flick/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/ImperialBebek/flick/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/ImperialBebek/flick/releases/tag/v0.1.0

@@ -8,4 +8,4 @@ mod linux;
 pub use linux::*;
 
 #[cfg(not(target_os = "linux"))]
-compile_error!("clip-recorder currently supports Linux only");
+compile_error!("Flick currently supports Linux only");

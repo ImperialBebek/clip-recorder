@@ -156,7 +156,7 @@ impl Daemon {
         if self.cfg.encoder.is_none() && !rec.encoder.is_hardware() {
             self.warning = "No hardware encoder found, recording on the CPU (x264)".into();
             if self.flags.ui {
-                notify("Clip Recorder", &self.warning);
+                notify("Flick", &self.warning);
             }
         }
         eprintln!(
@@ -362,7 +362,7 @@ impl Daemon {
                 (
                     "No screen chosen",
                     "Tray icon → Choose screen",
-                    "no screen chosen yet; run `clip-recorder reselect`",
+                    "no screen chosen yet; run `flick reselect`",
                 )
             };
             self.notice(true, heading, detail);
@@ -560,7 +560,7 @@ fn launch_args() -> String {
     args.map(|a| a.join("\t")).unwrap_or_default()
 }
 
-/// The systemd user unit running this process, e.g. `clip-recorder.service`.
+/// The systemd user unit running this process, e.g. `flick.service`.
 /// Only when this process is the unit's main process, so a compositor service
 /// that merely launched the recorder is never restarted.
 fn systemd_unit() -> Option<String> {
@@ -586,7 +586,7 @@ pub fn notify(title: &str, body: &str) {
     if let Ok(mut child) = Command::new("notify-send")
         .args([
             "-a",
-            "Clip Recorder",
+            "Flick",
             "-i",
             "media-record",
             "-t",
@@ -655,7 +655,7 @@ async fn install_hotkey(combo: &str, tx: &mpsc::UnboundedSender<ipc::Request>) -
     }
     eprintln!(
         "hotkey: no readable keyboard in /dev/input; add yourself to the `input` group \
-         (sudo usermod -aG input $USER, then log in again) or bind `clip-recorder save` \
+         (sudo usermod -aG input $USER, then log in again) or bind `flick save` \
          to a shortcut in your desktop"
     );
     "none"
@@ -731,7 +731,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
         d.hotkey_backend = install_hotkey(&d.cfg.hotkey.clone(), &tx).await;
     }
     eprintln!(
-        "press {} (or run `clip-recorder save`) to save the last {} s to {}",
+        "press {} (or run `flick save`) to save the last {} s to {}",
         pretty_combo(&d.cfg.hotkey),
         d.cfg.duration,
         d.cfg.output.display()
@@ -909,7 +909,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
             _ = usr1.recv() => if !d.paused() { d.save(None) },
             Some(v) = update_rx.recv() => {
                 if d.update.as_deref() != Some(v.as_str()) {
-                    notify("Update available", &format!("Clip Recorder v{v} is out. Update from the tray menu or run `clip-recorder update`."));
+                    notify("Update available", &format!("Flick v{v} is out. Update from the tray menu or run `flick update`."));
                     d.update = Some(v.clone());
                     if let Some(t) = &tray {
                         t.update(|t| t.update = Some(v)).await;
