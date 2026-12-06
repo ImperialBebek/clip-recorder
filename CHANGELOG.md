@@ -6,7 +6,9 @@ All notable changes to this project are listed here. The format follows
 
 ## [Unreleased]
 
-First public release (planned as 0.3.0).
+## [0.3.0] - 2026-12-06
+
+First public release.
 
 ### Changed (rename)
 - The app is now called **Flick**. The command is `flick`, the app menu entry, tray, socket and notifications use the new name, and release files are named `flick-x86_64-linux.tar.gz` and `flick-x86_64.AppImage`.
@@ -77,7 +79,8 @@ First public release (planned as 0.3.0).
 - Screen capture through the xdg-desktop-portal ScreenCast API and PipeWire, with hardware encoder fallback.
 - Tray icon, clips library, release workflow, install script and updater.
 
-[Unreleased]: https://github.com/ImperialBebek/flick/compare/v0.2.3...HEAD
+[Unreleased]: https://github.com/ImperialBebek/flick/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/ImperialBebek/flick/compare/v0.2.3...v0.3.0
 [0.2.3]: https://github.com/ImperialBebek/flick/compare/v0.2.2...v0.2.3
 [0.2.2]: https://github.com/ImperialBebek/flick/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/ImperialBebek/flick/compare/v0.2.0...v0.2.1
