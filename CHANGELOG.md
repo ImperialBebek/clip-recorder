@@ -1,0 +1,79 @@
+# Changelog
+
+All notable changes to this project are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+First public release (planned as 0.3.0).
+
+### Added
+- Library redesign: a game sidebar (collapse it with the header button or Ctrl+B), game names and icons from Steam and `.desktop` files, and smooth transitions when the clip grid reflows.
+- Trim and export: cut a clip to a range and save it as a new MP4 without touching the original.
+- Trash with Undo: every delete asks first, moves clips to the Trash, and shows a 6 second Undo toast.
+- AV1 recording on GPUs that can encode it (clips come out about 40% smaller at the same quality), with H.264 as the fallback. The library shows which codec is in use and lets you switch back to H.264.
+- MIT license, `CONTRIBUTING.md`, a bug report form, and a `docs/` folder (installing, usage, configuration, how it works, troubleshooting).
+
+### Changed
+- The update check no longer reads `GITHUB_TOKEN`, `GH_TOKEN` or `gh auth token`. It stays anonymous unless you set `CLIP_RECORDER_GITHUB_TOKEN` yourself.
+- The README is shorter; details moved to `docs/`.
+
+### Fixed
+- Dragging a selection box over clips that are still moving now picks the right cards.
+- Trim exports are written under a temporary name and never replace an existing clip.
+- Undo cleans up leftover placeholders when a clip can't be restored across drives.
+- Only regular `.mp4` files are treated as clips.
+
+## [0.2.3] - 2026-11-22
+
+### Changed
+- Faster AMD VA-API encode preset with a single reference frame, so recording is lighter on AMD GPUs.
+
+## [0.2.2] - 2026-11-22
+
+### Fixed
+- The 60 fps cap now holds on KDE captures that deliver a variable frame rate.
+- AMD bitrates are calibrated so clips land on the chosen quality preset.
+
+### Changed
+- Lower bitrate presets.
+
+## [0.2.1] - 2026-11-22
+
+### Fixed
+- Games running through Proton with native PipeWire audio are now recorded in the Game track.
+
+## [0.2.0] - 2026-11-21
+
+### Added
+- Separate audio tracks per source: Game, Voice chat, Other apps, and your microphone.
+- A built-in video player in the library.
+- Multi-select and bulk delete in the library.
+- An AppImage that updates itself.
+- On KDE, record the game's own window. First-run onboarding.
+
+### Fixed
+- Tray and window behavior fixes.
+
+## [0.1.1] - 2026-11-20
+
+### Fixed
+- Restarting after an update no longer ties the new recorder to the terminal, and keeps your launch arguments.
+- Systemd-launched recorders restart through `systemctl`.
+- The GitHub token is passed to `curl` on stdin instead of the command line.
+
+## [0.1.0] - 2026-11-20
+
+### Added
+- First tagged build: rolling in-RAM buffer of encoded video and audio, saved to MP4 with Alt+S without re-encoding.
+- Screen capture through the xdg-desktop-portal ScreenCast API and PipeWire, with hardware encoder fallback.
+- Tray icon, clips library, release workflow, install script and updater.
+
+[Unreleased]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.3...HEAD
+[0.2.3]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.2...v0.2.3
+[0.2.2]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.1...v0.2.2
+[0.2.1]: https://github.com/ImperialBebek/clip-recorder/compare/v0.2.0...v0.2.1
+[0.2.0]: https://github.com/ImperialBebek/clip-recorder/compare/v0.1.1...v0.2.0
+[0.1.1]: https://github.com/ImperialBebek/clip-recorder/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/ImperialBebek/clip-recorder/releases/tag/v0.1.0
