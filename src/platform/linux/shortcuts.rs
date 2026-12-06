@@ -7,7 +7,7 @@ use ashpd::desktop::global_shortcuts::{BindShortcutsOptions, GlobalShortcuts, Ne
 use ashpd::desktop::CreateSessionOptions;
 use futures_util::StreamExt;
 
-pub const APP_ID: &str = "io.github.imperialbebek.ClipRecorder";
+pub const APP_ID: &str = "io.github.imperialbebek.Flick";
 
 /// `alt+s` -> `ALT+s`, the trigger syntax of the XDG shortcuts spec.
 pub fn trigger(combo: &str) -> String {

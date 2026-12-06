@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn filter_keeps_only_clips_in_dir() {
-        let root = std::env::temp_dir().join(format!("clip-recorder-filt-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("flick-filt-{}", std::process::id()));
         let dir = root.join("clips");
         let sub = dir.join("sub");
         std::fs::create_dir_all(&sub).unwrap();

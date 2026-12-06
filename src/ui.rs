@@ -1,5 +1,5 @@
 //! The windows: the clips library window. Each runs as its own
-//! short-lived process (`clip-recorder library`) and talks to the
+//! short-lived process (`flick library`) and talks to the
 //! recorder over the control socket, so the recorder never loads a GUI.
 
 use std::cell::{Cell, RefCell};
@@ -238,7 +238,7 @@ fn thumb_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::home().join(".cache"))
-        .join("clip-recorder/thumbs")
+        .join("flick/thumbs")
 }
 
 /// Keyed by the full path, so same-named clips in different folders differ.
@@ -357,7 +357,7 @@ fn set_onboarded() {
     let _ = std::fs::write(p, "");
 }
 
-/// Only one library window: a second `clip-recorder library` raises the first.
+/// Only one library window: a second `flick library` raises the first.
 /// The peer's uid on a Unix socket, or `None` when the kernel won't say.
 fn peer_uid(stream: &std::os::unix::net::UnixStream) -> Option<libc::uid_t> {
     use std::os::unix::io::AsRawFd;

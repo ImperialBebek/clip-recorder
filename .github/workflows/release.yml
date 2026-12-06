@@ -33,10 +33,17 @@ jobs:
       - run: cargo build --release --locked
       - name: Package
         run: |
-          mkdir -p dist/clip-recorder
-          cp target/release/clip-recorder assets/clip-recorder.desktop assets/install.sh README.md dist/clip-recorder/
+          mkdir -p dist/flick
+          cp target/release/flick assets/flick.desktop assets/install.sh README.md dist/flick/
           cd dist
-          tar -czf clip-recorder-x86_64-linux.tar.gz clip-recorder
+          tar -czf flick-x86_64-linux.tar.gz flick
+          sha256sum flick-x86_64-linux.tar.gz > flick-x86_64-linux.tar.gz.sha256
+          # Copies under the old name, so installs still called clip-recorder (v0.2.3 and
+          # earlier) can update into Flick. Their updater looks for these names.
+          mkdir -p legacy/clip-recorder
+          cp flick/* legacy/clip-recorder/
+          cp flick/flick legacy/clip-recorder/clip-recorder
+          tar -czf clip-recorder-x86_64-linux.tar.gz -C legacy clip-recorder
           sha256sum clip-recorder-x86_64-linux.tar.gz > clip-recorder-x86_64-linux.tar.gz.sha256
       - name: Build AppImage
         env:
@@ -47,28 +54,34 @@ jobs:
             "https://github.com/AppImage/appimagetool/releases/download/${APPIMAGETOOL_VERSION}/appimagetool-x86_64.AppImage"
           echo "$APPIMAGETOOL_SHA256  /tmp/appimagetool" | sha256sum -c
           chmod +x /tmp/appimagetool
-          appdir=dist/clip-recorder.AppDir
+          appdir=dist/flick.AppDir
           mkdir -p "$appdir/usr/bin"
-          cp target/release/clip-recorder "$appdir/usr/bin/clip-recorder"
-          sed 's/^Icon=.*/Icon=clip-recorder/' assets/clip-recorder.desktop > "$appdir/clip-recorder.desktop"
-          cp assets/clip-recorder.svg "$appdir/clip-recorder.svg"
-          cp assets/clip-recorder.svg "$appdir/.DirIcon"
+          cp target/release/flick "$appdir/usr/bin/flick"
+          sed 's/^Icon=.*/Icon=flick/' assets/flick.desktop > "$appdir/flick.desktop"
+          cp assets/flick.svg "$appdir/flick.svg"
+          cp assets/flick.svg "$appdir/.DirIcon"
           cat > "$appdir/AppRun" << 'EOF'
           #!/bin/sh
           APPDIR="${APPDIR:-$(dirname "$(readlink -f "$0")")}"
-          exec "$APPDIR/usr/bin/clip-recorder" "$@"
+          exec "$APPDIR/usr/bin/flick" "$@"
           EOF
           chmod +x "$appdir/AppRun"
           ARCH=x86_64 /tmp/appimagetool --appimage-extract-and-run \
-            "$appdir" dist/clip-recorder-x86_64.AppImage
-          (cd dist && sha256sum clip-recorder-x86_64.AppImage > clip-recorder-x86_64.AppImage.sha256)
+            "$appdir" dist/flick-x86_64.AppImage
+          (cd dist && sha256sum flick-x86_64.AppImage > flick-x86_64.AppImage.sha256 \
+            && cp flick-x86_64.AppImage clip-recorder-x86_64.AppImage \
+            && sha256sum clip-recorder-x86_64.AppImage > clip-recorder-x86_64.AppImage.sha256)
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            dist/flick-x86_64-linux.tar.gz \
+            dist/flick-x86_64-linux.tar.gz.sha256 \
+            dist/flick-x86_64.AppImage \
+            dist/flick-x86_64.AppImage.sha256 \
             dist/clip-recorder-x86_64-linux.tar.gz \
             dist/clip-recorder-x86_64-linux.tar.gz.sha256 \
             dist/clip-recorder-x86_64.AppImage \
             dist/clip-recorder-x86_64.AppImage.sha256 \
-            --title "Clip Recorder $GITHUB_REF_NAME" --generate-notes
+            --title "Flick $GITHUB_REF_NAME" --generate-notes

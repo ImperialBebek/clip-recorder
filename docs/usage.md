@@ -14,21 +14,21 @@ Elsewhere (Sway, older GNOME, ...) the recorder reads keyboards from `/dev/input
 sudo usermod -aG input $USER   # then log out and back in
 ```
 
-Or skip both: run with `--no-hotkey` and bind `clip-recorder save` to a key in your desktop (Hyprland: `bind = ALT, S, exec, clip-recorder save`; Sway: `bindsym Mod1+s exec clip-recorder save`).
+Or skip both: run with `--no-hotkey` and bind `flick save` to a key in your desktop (Hyprland: `bind = ALT, S, exec, flick save`; Sway: `bindsym Mod1+s exec flick save`).
 
 ## Using it
 
 ```sh
-clip-recorder
+flick
 ```
 
 On KDE Plasma there is nothing to pick at all: the recorder asks KWin for the game's own window (found by its Steam, Lutris, Heroic or Wine marker), records that window while the game runs, and goes idle when it closes, so every clip is just the game, with a fresh buffer per game. Set `capture = screen` (or pass `--reselect`) to record a whole screen instead. 
 
-Elsewhere (GNOME, Hyprland, Sway, ...) the portal is used. The first run shows the portal's screen picker, after a toast that says what it is for. Pick the monitor your games run on (windows aren't offered, since they'd vanish when a game restarts). The choice is remembered, so every later start, including autostart at login, records straight away. If a game is already running on a first run, the picker waits until it has closed instead of appearing on top of it. If you cancel, or the desktop forgets the choice, the tray icon turns into a warning and its menu offers **Choose screen…**; the library's state pill and its settings popover (**Change screen…**) do the same, as does `clip-recorder reselect` (`--reselect` at startup). 
+Elsewhere (GNOME, Hyprland, Sway, ...) the portal is used. The first run shows the portal's screen picker, after a toast that says what it is for. Pick the monitor your games run on (windows aren't offered, since they'd vanish when a game restarts). The choice is remembered, so every later start, including autostart at login, records straight away. If a game is already running on a first run, the picker waits until it has closed instead of appearing on top of it. If you cancel, or the desktop forgets the choice, the tray icon turns into a warning and its menu offers **Choose screen…**; the library's state pill and its settings popover (**Change screen…**) do the same, as does `flick reselect` (`--reselect` at startup). 
 
 Press **Alt+S** and the last 60 seconds land in `~/Videos/Clips/<Game>_<date>_<time>.mp4` with a toast in the corner. When a game starts and the buffer is really recording, a toast names it and reminds you to press Alt+S; if it isn't recording (no screen chosen, encoder failed), the toast says so instead (turn it off with `toast = false`); there is nothing to pick first. The game name comes from Steam (`SteamAppId`, Proton included), Lutris or Heroic; otherwise clips are named `clip_...`.
 
-Double-click the tray icon to open the library, or to focus it if it's already open; its menu has Save clip, Open library and Quit (quitting the recorder closes the library window too). Without a tray (GNOME without the AppIndicator extension), run `clip-recorder library`.
+Double-click the tray icon to open the library, or to focus it if it's already open; its menu has Save clip, Open library and Quit (quitting the recorder closes the library window too). Without a tray (GNOME without the AppIndicator extension), run `flick library`.
 
 To delete clips, click the check button in the library header, or just hold **Ctrl** and click a clip. Then click clips to pick them, **Shift**+click for a range, or drag a box over them. **Ctrl+A** selects all, **Delete** asks to delete the selection (**Delete** or **Enter** again confirms), **Esc** backs out. Deleting removes the files for good.
 
@@ -46,13 +46,13 @@ Clicking a clip opens the built-in player: video on top, and below it one timeli
 | Esc | leave fullscreen, cancel delete, or back to the library |
 
 ```
-clip-recorder [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
-clip-recorder save              save a clip from the running recorder
-clip-recorder pause|resume      pause or resume the buffer (pausing frees its RAM)
-clip-recorder reselect          choose the screen to record again
-clip-recorder status            print the recorder's state
-clip-recorder library           open the clips window
-clip-recorder quit              stop the running recorder
+flick [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
+flick save              save a clip from the running recorder
+flick pause|resume      pause or resume the buffer (pausing frees its RAM)
+flick reselect          choose the screen to record again
+flick status            print the recorder's state
+flick library           open the clips window
+flick quit              stop the running recorder
 
 -d, --duration <SECS>     seconds kept in the buffer          [default: 60]
 -f, --fps <N>             frame rate cap                      [default: 60]
@@ -64,11 +64,11 @@ clip-recorder quit              stop the running recorder
     --mic-device <NAME>   microphone to record, from the library's list [default: system default]
 -o, --output <DIR>        where clips go                      [default: ~/Videos/Clips]
 -k, --hotkey <COMBO>      global save hotkey                  [default: alt+s]
-    --no-hotkey           only save via `clip-recorder save` or SIGUSR1
+    --no-hotkey           only save via `flick save` or SIGUSR1
     --headless            no tray or toasts
     --background          stay in the tray; without it the library opens (autostart uses it)
     --reselect            show the screen picker again
     --test-source         record a test pattern and tone instead of the screen
 ```
 
-`pkill -USR1 clip-recorder` also saves a clip.
+`pkill -USR1 flick` also saves a clip.

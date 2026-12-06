@@ -1,9 +1,13 @@
 [package]
-name = "clip-recorder"
+name = "flick-rec"
 version = "0.2.3"
 edition = "2021"
 description = "Ultra-lightweight game clip recorder for Linux: PipeWire rolling buffer, hardware encoding, Alt+S to save"
 license = "MIT"
+
+[[bin]]
+name = "flick"
+path = "src/main.rs"
 
 [dependencies]
 anyhow = "1"

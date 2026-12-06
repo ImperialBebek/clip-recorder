@@ -2,7 +2,7 @@
 
 ## Settings
 
-The library's popover sets Quality (Light/High/Max), Duration (30/60/120 s), the App audio tracks (Game / Voice chat / Other apps) and the Microphone (Off / System default / a specific device); the encoder is picked automatically, with an AV1 / H.264 switch when the GPU supports AV1, and so is the folder. Both live in `~/.config/clip-recorder/config`, which the running recorder applies at once: buffer length on the next keyframe, encoder, quality, frame rate and audio by restarting the encoder (the buffer starts over). Command-line options override the file for that run. The file is plain `key = value`:
+The library's popover sets Quality (Light/High/Max), Duration (30/60/120 s), the App audio tracks (Game / Voice chat / Other apps) and the Microphone (Off / System default / a specific device); the encoder is picked automatically, with an AV1 / H.264 switch when the GPU supports AV1, and so is the folder. Both live in `~/.config/flick/config`, which the running recorder applies at once: buffer length on the next keyframe, encoder, quality, frame rate and audio by restarting the encoder (the buffer starts over). Command-line options override the file for that run. The file is plain `key = value`:
 
 ```
 duration = 60
@@ -33,16 +33,16 @@ The UI uses Geist for headings and body text and Geist Mono for numbers, keys an
 
 ## Run as a systemd service
 
-Instead of autostart, `~/.config/systemd/user/clip-recorder.service`:
+Instead of autostart, `~/.config/systemd/user/flick.service`:
 
 ```ini
 [Unit]
-Description=clip-recorder
+Description=Flick
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
-ExecStart=%h/.local/bin/clip-recorder --background
+ExecStart=%h/.local/bin/flick --background
 Restart=on-failure
 
 [Install]
@@ -50,5 +50,5 @@ WantedBy=graphical-session.target
 ```
 
 ```sh
-systemctl --user enable --now clip-recorder
+systemctl --user enable --now flick
 ```

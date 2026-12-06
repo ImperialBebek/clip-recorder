@@ -10,16 +10,16 @@ use anyhow::{bail, Context, Result};
 
 use crate::platform::ipc;
 
-const REPO: &str = "ImperialBebek/clip-recorder";
+const REPO: &str = "ImperialBebek/flick";
 
 /// The release asset this copy wants: the AppImage when running as one, the
 /// install tarball otherwise.
 fn asset_name(appimage: bool) -> String {
-    let arch = env!("CLIP_RECORDER_ARCH");
+    let arch = env!("FLICK_ARCH");
     if appimage {
-        format!("clip-recorder-{arch}.AppImage")
+        format!("flick-{arch}.AppImage")
     } else {
-        format!("clip-recorder-{arch}-linux.tar.gz")
+        format!("flick-{arch}-linux.tar.gz")
     }
 }
 
@@ -56,11 +56,11 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     }
 }
 
-/// An optional GitHub token, only from `CLIP_RECORDER_GITHUB_TOKEN`. The
+/// An optional GitHub token, only from `FLICK_GITHUB_TOKEN`. The
 /// repository is public, so the check works without one; the variable exists
 /// for rate-limited networks. Nothing else (`GITHUB_TOKEN`, `gh`) is read.
 fn token() -> Option<String> {
-    let t = std::env::var("CLIP_RECORDER_GITHUB_TOKEN").ok()?;
+    let t = std::env::var("FLICK_GITHUB_TOKEN").ok()?;
     let t = t.trim();
     (!t.is_empty()).then(|| t.to_owned())
 }
@@ -150,7 +150,7 @@ pub fn apply(rel: &Release) -> Result<PathBuf> {
     }
     let exe = std::env::current_exe()?.canonicalize()?;
     let dir = exe.parent().context("binary has no directory")?;
-    let work = dir.join(format!(".clip-recorder-update-{}", std::process::id()));
+    let work = dir.join(format!(".flick-update-{}", std::process::id()));
     std::fs::create_dir(&work).with_context(|| {
         format!(
             "{} already exists or {} is not writable; remove it and retry, \
@@ -170,9 +170,9 @@ pub fn apply(rel: &Release) -> Result<PathBuf> {
             .arg(&work)
             .status()?
             .success();
-        let new = work.join("clip-recorder").join("clip-recorder");
+        let new = work.join("flick").join("flick");
         if !ok || !new.exists() {
-            bail!("release archive has no clip-recorder binary");
+            bail!("release archive has no flick binary");
         }
         use std::os::unix::fs::PermissionsExt;
         std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755))?;
@@ -293,7 +293,7 @@ pub fn restart(exe: &Path) {
     }
     let args = if args.is_empty() { vec!["run"] } else { args };
     // Own process group and no terminal, so closing the terminal that ran
-    // `clip-recorder update` doesn't take the new recorder down with it.
+    // `flick update` doesn't take the new recorder down with it.
     use std::os::unix::process::CommandExt;
     let spawned = Command::new(exe)
         .args(&args)
@@ -324,22 +324,19 @@ mod tests {
 
     #[test]
     fn names_assets() {
-        let arch = env!("CLIP_RECORDER_ARCH");
-        assert_eq!(
-            asset_name(false),
-            format!("clip-recorder-{arch}-linux.tar.gz")
-        );
-        assert_eq!(asset_name(true), format!("clip-recorder-{arch}.AppImage"));
+        let arch = env!("FLICK_ARCH");
+        assert_eq!(asset_name(false), format!("flick-{arch}-linux.tar.gz"));
+        assert_eq!(asset_name(true), format!("flick-{arch}.AppImage"));
     }
 
     #[test]
     fn picks_asset_urls() {
-        let arch = env!("CLIP_RECORDER_ARCH");
+        let arch = env!("FLICK_ARCH");
         let assets = serde_json::json!([
-            {"name": format!("clip-recorder-{arch}-linux.tar.gz"), "url": "u/tar"},
-            {"name": format!("clip-recorder-{arch}-linux.tar.gz.sha256"), "url": "u/tar.sum"},
-            {"name": format!("clip-recorder-{arch}.AppImage"), "url": "u/app"},
-            {"name": format!("clip-recorder-{arch}.AppImage.sha256"), "url": "u/app.sum"},
+            {"name": format!("flick-{arch}-linux.tar.gz"), "url": "u/tar"},
+            {"name": format!("flick-{arch}-linux.tar.gz.sha256"), "url": "u/tar.sum"},
+            {"name": format!("flick-{arch}.AppImage"), "url": "u/app"},
+            {"name": format!("flick-{arch}.AppImage.sha256"), "url": "u/app.sum"},
         ]);
         let assets = assets.as_array().unwrap();
         assert_eq!(
@@ -350,6 +347,6 @@ mod tests {
             pick_urls(assets, &asset_name(true)),
             Some(("u/app".to_owned(), Some("u/app.sum".to_owned())))
         );
-        assert_eq!(pick_urls(assets, "clip-recorder-missing"), None);
+        assert_eq!(pick_urls(assets, "flick-missing"), None);
     }
 }

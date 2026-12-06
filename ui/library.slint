@@ -1431,7 +1431,7 @@ export component Library inherits Window {
                     spacing: 20px;
                     VerticalLayout {
                         spacing: 4px;
-                        Text { text: "Welcome to Clip Recorder"; font-family: Theme.body-font; font-size: 20px; font-weight: 600; color: Theme.text; }
+                        Text { text: "Welcome to Flick"; font-family: Theme.body-font; font-size: 20px; font-weight: 600; color: Theme.text; }
                         Text { text: "Instant replay for your games, with nothing to set up."; wrap: word-wrap; font-family: Theme.body-font; font-size: 13px; color: Theme.muted; }
                     }
                     Step {
@@ -1439,7 +1439,7 @@ export component Library inherits Window {
                         title: root.screen-picker ? "Pick your screen once" : "Just play";
                         body: root.screen-picker
                             ? "Choose the screen your games run on when asked. After that it keeps the last " + root.seconds + " s of it in memory. Nothing is written to disk until you save."
-                            : "Clip Recorder spots your game on its own and keeps the last " + root.seconds + " s of it in memory. Nothing is written to disk until you save.";
+                            : "Flick spots your game on its own and keeps the last " + root.seconds + " s of it in memory. Nothing is written to disk until you save.";
                     }
                     Step {
                         num: "2";

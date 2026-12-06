@@ -2,12 +2,12 @@
 
 ## Prebuilt binary
 
-Download `clip-recorder-x86_64-linux.tar.gz` from the [latest release](https://github.com/ImperialBebek/clip-recorder/releases/latest), then:
+Download `flick-x86_64-linux.tar.gz` from the [latest release](https://github.com/ImperialBebek/flick/releases/latest), then:
 
 ```sh
-tar -xzf clip-recorder-x86_64-linux.tar.gz
-./clip-recorder/install.sh        # ~/.local/bin, app menu entry, autostart
-clip-recorder
+tar -xzf flick-x86_64-linux.tar.gz
+./flick/install.sh        # ~/.local/bin, app menu entry, autostart
+flick
 ```
 
 The binary links the system GStreamer, so the runtime plugins below are still needed (not the `-dev` packages); `install.sh` warns when one is missing. `./install.sh uninstall` removes it again and keeps your clips and settings.
@@ -15,15 +15,15 @@ The binary links the system GStreamer, so the runtime plugins below are still ne
 Or run the **AppImage** instead — same binary, single file:
 
 ```sh
-chmod +x clip-recorder-x86_64.AppImage
-./clip-recorder-x86_64.AppImage
+chmod +x flick-x86_64.AppImage
+./flick-x86_64.AppImage
 ```
 
-It still needs the same system GStreamer plugins as the tarball. It updates itself in place (`clip-recorder update` replaces the file), but does not add an app-menu or autostart entry — use `install.sh` above if you want it to start with your session.
+It still needs the same system GStreamer plugins as the tarball. It updates itself in place (`flick update` replaces the file), but does not add an app-menu or autostart entry — use `install.sh` above if you want it to start with your session.
 
 ## Updates
 
-The recorder checks for a new release once a day. When there is one, the tray menu shows **Update to vX.Y.Z**; or run `clip-recorder update` (`--check` only reports). It downloads the release, verifies its checksum, replaces the binary and restarts the recorder. The check is one anonymous HTTPS request to `api.github.com` (nothing about you or your clips is sent). Turn it off with `check_updates = false`. If you hit GitHub's rate limit, set `CLIP_RECORDER_GITHUB_TOKEN`; no other token or `gh` login is ever read.
+The recorder checks for a new release once a day. When there is one, the tray menu shows **Update to vX.Y.Z**; or run `flick update` (`--check` only reports). It downloads the release, verifies its checksum, replaces the binary and restarts the recorder. The check is one anonymous HTTPS request to `api.github.com` (nothing about you or your clips is sent). Turn it off with `check_updates = false`. If you hit GitHub's rate limit, set `FLICK_GITHUB_TOKEN`; no other token or `gh` login is ever read.
 
 ## Dependencies
 
@@ -56,8 +56,8 @@ You also need a portal backend for your desktop (`xdg-desktop-portal-gnome`, `-k
 
 ```sh
 cargo build --release
-install -Dm755 target/release/clip-recorder ~/.local/bin/clip-recorder
-install -Dm644 assets/clip-recorder.desktop ~/.local/share/applications/clip-recorder.desktop
+install -Dm755 target/release/flick ~/.local/bin/flick
+install -Dm644 assets/flick.desktop ~/.local/share/applications/flick.desktop
 # start it with your session:
-sed 's|^Exec=.*|Exec=clip-recorder --background|' assets/clip-recorder.desktop > ~/.config/autostart/clip-recorder.desktop
+sed 's|^Exec=.*|Exec=flick --background|' assets/flick.desktop > ~/.config/autostart/flick.desktop
 ```

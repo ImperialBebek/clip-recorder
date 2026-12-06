@@ -10,8 +10,8 @@ body:
   - type: input
     id: version
     attributes:
-      label: clip-recorder version
-      description: Output of `clip-recorder --version`, and whether it is the tarball, AppImage or built from source
+      label: Flick version
+      description: Output of `flick --version`, and whether it is the tarball, AppImage or built from source
     validations:
       required: true
   - type: input
@@ -36,12 +36,12 @@ body:
   - type: textarea
     id: status
     attributes:
-      label: Output of `clip-recorder status`
+      label: Output of `flick status`
       description: Replace your home folder or username in any paths (e.g. `output_abs`) before posting, since issues are public.
       render: text
   - type: textarea
     id: logs
     attributes:
       label: Logs
-      description: Run `GST_DEBUG=3 clip-recorder` in a terminal and paste what it prints
+      description: Run `GST_DEBUG=3 flick` in a terminal and paste what it prints
       render: text
