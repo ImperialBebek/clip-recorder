@@ -19,7 +19,7 @@ use tokio::sync::mpsc;
 use crate::capture::{AudioSource, BusEvent, Recorder, Settings, VideoSource};
 use crate::config::{self, Capture, CodecSetting, Config};
 use crate::encoder::{candidates, Codec, Encoder};
-use crate::platform::{self, hotkey, ipc, kwin, portal, shortcuts, tray};
+use crate::platform::{self, hotkey, hyprland, ipc, kwin, portal, shortcuts, tray};
 use crate::ring::Ring;
 use crate::{clips, save, sysinfo};
 
@@ -58,6 +58,10 @@ pub fn pretty_combo(combo: &str) -> String {
 
 enum Hotkeys {
     Portal(shortcuts::Portal),
+    Hyprland {
+        portal: Option<shortcuts::Portal>,
+        hypr: hyprland::Hyprland,
+    },
     Evdev(hotkey::Bindings),
 }
 
@@ -104,6 +108,7 @@ struct Daemon {
     gpu: Option<String>,
     warning: String,
     hotkey_backend: &'static str,
+    hotkey_warning: Option<String>,
     hotkeys: Option<Hotkeys>,
     saving: Arc<AtomicBool>,
     /// Version of a newer release, once the daily check finds one.
@@ -296,6 +301,7 @@ impl Daemon {
             ("output_abs", self.cfg.output.display().to_string()),
             ("hotkey", pretty_combo(&self.cfg.hotkey)),
             ("hotkey_backend", self.hotkey_backend.into()),
+            ("hotkey_warning", self.current_hotkey_warning()),
             (
                 "hotkeys",
                 self.bound_keys()
@@ -376,10 +382,21 @@ impl Daemon {
         let rebind = new.hotkey != self.cfg.hotkey || new.extra_hotkeys != self.cfg.extra_hotkeys;
         let _ = std::fs::create_dir_all(&new.output);
         if rebind {
+            let new_bindings = bindings(&new);
             match &self.hotkeys {
-                Some(Hotkeys::Portal(p)) => p.rebind(bindings(&new)),
+                Some(Hotkeys::Portal(p)) => p.rebind(new_bindings),
+                Some(Hotkeys::Hyprland { portal, hypr }) => {
+                    let portal = portal.clone();
+                    let hypr = hypr.clone();
+                    tokio::spawn(async move {
+                        if let Some(p) = portal {
+                            p.rebind_wait(new_bindings.clone()).await;
+                        }
+                        hypr.rebind(new_bindings);
+                    });
+                }
                 Some(Hotkeys::Evdev(list)) => {
-                    let parsed: Vec<(hotkey::Hotkey, Option<u32>)> = bindings(&new)
+                    let parsed: Vec<(hotkey::Hotkey, Option<u32>)> = new_bindings
                         .iter()
                         .filter_map(|(c, s)| hotkey::Hotkey::parse(c).ok().map(|h| (h, *s)))
                         .collect();
@@ -523,6 +540,13 @@ impl Daemon {
                     secs: secs.unwrap_or(0),
                 })
                 .collect(),
+        }
+    }
+
+    fn current_hotkey_warning(&self) -> String {
+        match &self.hotkeys {
+            Some(Hotkeys::Hyprland { hypr, .. }) => hypr.warning().unwrap_or_default(),
+            _ => self.hotkey_warning.clone().unwrap_or_default(),
         }
     }
 }
@@ -759,7 +783,7 @@ fn open_path(p: &std::path::Path) {
 async fn install_hotkey(
     cfg: &Config,
     tx: &mpsc::UnboundedSender<ipc::Request>,
-) -> (&'static str, Option<Hotkeys>) {
+) -> (&'static str, Option<Hotkeys>, Option<String>) {
     let save = |tx: mpsc::UnboundedSender<ipc::Request>| {
         move |secs: Option<u32>| {
             let cmd = match secs {
@@ -771,7 +795,31 @@ async fn install_hotkey(
     };
     let list = bindings(cfg);
     match shortcuts::spawn(&list, save(tx.clone())).await {
-        Ok(p) => return ("portal", Some(Hotkeys::Portal(p))),
+        Ok(p) if p.has_triggers() => return ("portal", Some(Hotkeys::Portal(p)), None),
+        Ok(p) => {
+            if hyprland::is_available() {
+                match hyprland::spawn(&list, true).await {
+                    Ok(hypr) => {
+                        return (
+                            "portal+hyprland",
+                            Some(Hotkeys::Hyprland {
+                                portal: Some(p),
+                                hypr,
+                            }),
+                            None,
+                        );
+                    }
+                    Err(e) => {
+                        eprintln!("hotkey: Hyprland IPC unavailable ({e:#}), trying /dev/input")
+                    }
+                }
+            } else {
+                eprintln!(
+                    "hotkey: GlobalShortcuts portal returned no bound triggers, trying /dev/input"
+                );
+            }
+            p.close().await;
+        }
         Err(e) => eprintln!("hotkey: GlobalShortcuts portal unavailable ({e}), trying /dev/input"),
     }
     let parsed: Vec<(hotkey::Hotkey, Option<u32>)> = list
@@ -784,19 +832,41 @@ async fn install_hotkey(
             }
         })
         .collect();
-    if parsed.is_empty() {
-        return ("none", None);
+    if !parsed.is_empty() {
+        let (list, count) = hotkey::spawn(parsed, save(tx.clone()));
+        if count > 0 {
+            return ("evdev", Some(Hotkeys::Evdev(list)), None);
+        }
     }
-    let (list, count) = hotkey::spawn(parsed, save(tx.clone()));
-    if count > 0 {
-        return ("evdev", Some(Hotkeys::Evdev(list)));
+    if hyprland::is_available() {
+        match hyprland::spawn(&list, false).await {
+            Ok(hypr) => {
+                return (
+                    "hyprland",
+                    Some(Hotkeys::Hyprland { portal: None, hypr }),
+                    None,
+                );
+            }
+            Err(e) => eprintln!("hotkey: Hyprland IPC fallback failed ({e:#})"),
+        }
+    }
+    if list.iter().all(|(c, _)| hotkey::Hotkey::parse(c).is_err()) {
+        return ("none", None, Some("No valid save hotkey configured.".into()));
     }
     eprintln!(
         "hotkey: no readable keyboard in /dev/input; add yourself to the `input` group \
          (sudo usermod -aG input $USER, then log in again) or bind `clip-recorder save` \
          to a shortcut in your desktop"
     );
-    ("none", None)
+    (
+        "none",
+        None,
+        Some(
+            "Global hotkey isn't active: desktop portal and /dev/input are unavailable. \
+             Add yourself to the `input` group or bind `clip-recorder save` in your desktop."
+                .into(),
+        ),
+    )
 }
 
 pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
@@ -857,6 +927,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
         gpu: sysinfo::gpu_name(),
         warning: String::new(),
         hotkey_backend: "none",
+        hotkey_warning: None,
         hotkeys: None,
         saving: Arc::new(AtomicBool::new(false)),
         update: None,
@@ -873,8 +944,9 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
     );
 
     if d.flags.hotkey {
-        let (backend, hotkeys) = install_hotkey(&d.cfg.clone(), &tx).await;
+        let (backend, hotkeys, warn) = install_hotkey(&d.cfg.clone(), &tx).await;
         d.hotkey_backend = backend;
+        d.hotkey_warning = warn;
         d.hotkeys = hotkeys;
     }
     eprintln!(
@@ -959,7 +1031,10 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
                     }
                     "configure-shortcuts" => {
                         let r = match &d.hotkeys {
-                            Some(Hotkeys::Portal(p)) => {
+                            Some(Hotkeys::Portal(p))
+                            | Some(Hotkeys::Hyprland {
+                                portal: Some(p), ..
+                            }) => {
                                 let p = p.clone();
                                 tokio::spawn(async move {
                                     if let Err(e) = p.configure().await {
@@ -1184,6 +1259,16 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
             _ = term.recv() => break Ok(()),
         }
     };
+    match d.hotkeys.take() {
+        Some(Hotkeys::Portal(p)) => p.close().await,
+        Some(Hotkeys::Hyprland { portal, hypr }) => {
+            hypr.close().await;
+            if let Some(p) = portal {
+                p.close().await;
+            }
+        }
+        _ => {}
+    }
     d.stop();
     drop(stream);
     ipc::tell_library("quit");

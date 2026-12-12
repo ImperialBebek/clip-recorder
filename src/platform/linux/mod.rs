@@ -1,5 +1,6 @@
 pub mod activate;
 pub mod hotkey;
+pub mod hyprland;
 pub mod ipc;
 pub mod kwin;
 pub mod portal;

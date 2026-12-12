@@ -257,6 +257,12 @@ fn sync_save_keys(ui: &Library, cfg: &Config, status: Option<&Status>, pending: 
         });
     }
     ui.set_save_keys(ModelRc::new(VecModel::from(rows)));
+    ui.set_hotkey_warning(
+        status
+            .map(|s| get(s, "hotkey_warning"))
+            .unwrap_or_default()
+            .into(),
+    );
 }
 
 /// The live note of the cleanup rows: how many clips the plan would trash.

@@ -684,6 +684,7 @@ export component Library inherits Window {
     callback remove-save-key(int);
     callback set-key-length(int, int);
     callback configure-shortcuts();
+    in property <string> hotkey-warning;
     in property <int> fps-sel: -1;
     callback set-fps(int);
     in property <int> resolution: 0;
@@ -1869,6 +1870,13 @@ export component Library inherits Window {
                                     label: "Add key";
                                     clicked => { root.add-save-key(); }
                                 }
+                            }
+                            if root.hotkey-warning != "": Text {
+                                text: root.hotkey-warning;
+                                wrap: word-wrap;
+                                font-family: Theme.body-font;
+                                font-size: 11px;
+                                color: Theme.amber;
                             }
                         }
                         if root.settings-tab == 3: VerticalLayout {

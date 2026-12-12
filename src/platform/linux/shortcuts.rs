@@ -51,8 +51,9 @@ fn description(secs: Option<u32>) -> String {
 }
 
 enum Msg {
-    Rebind(Vec<(String, Option<u32>)>),
+    Rebind(Vec<(String, Option<u32>)>, Option<oneshot::Sender<()>>),
     Configure(oneshot::Sender<Result<(), String>>),
+    Close(oneshot::Sender<()>),
 }
 
 /// A live portal session: the bindings can be swapped and the desktop's own
@@ -65,9 +66,36 @@ pub struct Portal {
 }
 
 impl Portal {
+    /// True when the desktop returned at least one non-empty trigger string.
+    /// Backends like `xdg-desktop-portal-hyprland` return empty strings until
+    /// keys are bound separately in the compositor.
+    pub fn has_triggers(&self) -> bool {
+        self.triggers
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|(_, t)| !t.is_empty())
+    }
+
     /// Closes the session and binds the new list on a fresh one.
     pub fn rebind(&self, bindings: Vec<(String, Option<u32>)>) {
-        let _ = self.tx.send(Msg::Rebind(bindings));
+        let _ = self.tx.send(Msg::Rebind(bindings, None));
+    }
+
+    /// Same as `rebind`, waiting until the portal has updated its bindings.
+    pub async fn rebind_wait(&self, bindings: Vec<(String, Option<u32>)>) {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(Msg::Rebind(bindings, Some(tx))).is_ok() {
+            let _ = rx.await;
+        }
+    }
+
+    /// Closes the portal session cleanly.
+    pub async fn close(&self) {
+        let (tx, rx) = oneshot::channel();
+        if self.tx.send(Msg::Close(tx)).is_ok() {
+            let _ = rx.await;
+        }
     }
 
     /// Opens the desktop's own shortcut settings for this app (portal v2).
@@ -155,7 +183,7 @@ pub async fn spawn(
                     record_triggers(&triggers, ev.shortcuts());
                 }
                 Some(msg) = rx.recv() => match msg {
-                    Msg::Rebind(new) => {
+                    Msg::Rebind(new, done) => {
                         let previous = std::mem::replace(&mut bindings, new);
                         // A dropped session stays open (and bound) portal-side:
                         // close it before the same ids get bound again.
@@ -175,6 +203,9 @@ pub async fn spawn(
                                 }
                             }
                         }
+                        if let Some(done) = done {
+                            let _ = done.send(());
+                        }
                     }
                     Msg::Configure(reply) => {
                         let r = if version < 2 {
@@ -186,6 +217,13 @@ pub async fn spawn(
                                 .map_err(|e| format!("{e:#}"))
                         };
                         let _ = reply.send(r);
+                    }
+                    Msg::Close(done) => {
+                        if let Err(e) = session.close().await {
+                            eprintln!("hotkey: closing shortcut session failed: {e:#}");
+                        }
+                        let _ = done.send(());
+                        break;
                     }
                 },
                 else => break,
