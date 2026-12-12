@@ -148,6 +148,38 @@ impl Ring {
         }
     }
 
+    /// The last `len` of the buffer: video starts at the latest keyframe at
+    /// or before `last_pts - len` (the whole buffer when there is none or no
+    /// length was asked for). Aux tracks go whole; the muxer drops what
+    /// predates the video.
+    pub fn snapshot_last(&self, len: Option<gst::ClockTime>) -> Snapshot {
+        let Some(last) = self.video.packets.back().and_then(|b| b.pts()) else {
+            return self.snapshot();
+        };
+        let Some(len) = len.filter(|&l| l < self.buffered()) else {
+            return self.snapshot();
+        };
+        let cutoff = last.saturating_sub(len);
+        let key = self
+            .video
+            .packets
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| is_keyframe(b) && b.pts().unwrap() <= cutoff)
+            .map(|(i, _)| i)
+            .next_back();
+        let Some(start) = key.filter(|&i| i > 0) else {
+            return self.snapshot();
+        };
+        Snapshot {
+            video: Track {
+                caps: self.video.caps.clone(),
+                packets: self.video.packets.range(start..).cloned().collect(),
+            },
+            aux: self.aux.clone(),
+        }
+    }
+
     pub fn bytes(&self) -> usize {
         self.video.bytes() + self.aux.iter().map(|(_, t)| t.bytes()).sum::<usize>()
     }
@@ -188,6 +220,64 @@ impl Ring {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn filled_ring() -> Ring {
+        // One keyframe per second, frames every 100 ms, 10 seconds total.
+        let mut ring = Ring::new(gst::ClockTime::from_seconds(30));
+        for i in 0..100u64 {
+            ring.push_video(None, buf(i * 100, i % 10 == 0));
+        }
+        ring
+    }
+
+    #[test]
+    fn snapshot_last_starts_at_keyframe_before_cutoff() {
+        gst::init().unwrap();
+        let ring = filled_ring();
+        // Last pts is 9900 ms; 3 s back is 6900, latest keyframe <= that is 6000.
+        let snap = ring.snapshot_last(Some(gst::ClockTime::from_seconds(3)));
+        assert_eq!(
+            snap.video
+                .packets
+                .front()
+                .unwrap()
+                .pts()
+                .unwrap()
+                .mseconds(),
+            6000
+        );
+        assert_eq!(
+            snap.video.packets.back().unwrap().pts().unwrap().mseconds(),
+            9900
+        );
+    }
+
+    #[test]
+    fn snapshot_last_edge_cases() {
+        gst::init().unwrap();
+        let ring = filled_ring();
+        // Longer than the buffer, or none: the whole buffer.
+        for len in [None, Some(gst::ClockTime::from_seconds(30))] {
+            let snap = ring.snapshot_last(len);
+            assert_eq!(snap.video.packets.len(), 100);
+        }
+        // Cutoff before the first keyframe past zero: still the whole buffer
+        // when no earlier keyframe qualifies (only frame 0 does).
+        let snap = ring.snapshot_last(Some(gst::ClockTime::from_mseconds(9500)));
+        assert_eq!(snap.video.packets.len(), 100);
+        // A tiny length lands on the last keyframe.
+        let snap = ring.snapshot_last(Some(gst::ClockTime::from_mseconds(500)));
+        let first = snap
+            .video
+            .packets
+            .front()
+            .unwrap()
+            .pts()
+            .unwrap()
+            .mseconds();
+        assert_eq!(first % 1000, 0, "starts on a keyframe");
+        assert!(first >= 9000);
+    }
 
     fn buf(pts_ms: u64, key: bool) -> gst::Buffer {
         let mut b = gst::Buffer::with_size(10).unwrap();

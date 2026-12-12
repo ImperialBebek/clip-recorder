@@ -109,6 +109,18 @@ pub struct Config {
     pub capture: Capture,
     pub output: PathBuf,
     pub hotkey: String,
+    /// Extra save keys, each saving only its last `secs` (15..=300): combo, secs.
+    pub extra_hotkeys: Vec<(String, u32)>,
+    /// Scale the video down to this height; `None` keeps the source size.
+    pub resolution: Option<u32>,
+    /// Days to keep clips before they go to the Trash; 0 keeps them forever.
+    pub cleanup_days: u32,
+    /// Clips folder size cap in GB over which the oldest clips go to the Trash; 0 is no cap.
+    pub cleanup_gb: u32,
+    /// Library sort order: newest, oldest, largest, longest.
+    pub library_sort: String,
+    /// File name template with {game}, {date} and {time} tokens.
+    pub filename: String,
     pub pause_without_game: bool,
     pub toast: bool,
     pub sound: bool,
@@ -133,6 +145,12 @@ impl Default for Config {
             capture: Capture::Auto,
             output: crate::home().join("Videos").join("Clips"),
             hotkey: "alt+s".into(),
+            extra_hotkeys: Vec::new(),
+            resolution: None,
+            cleanup_days: 0,
+            cleanup_gb: 0,
+            library_sort: "newest".into(),
+            filename: crate::clips::DEFAULT_TEMPLATE.into(),
             pause_without_game: false,
             toast: true,
             sound: true,
@@ -211,6 +229,12 @@ impl Config {
                 "capture" => c.capture = Capture::parse(v).unwrap_or(c.capture),
                 "output" if !v.is_empty() => c.output = expand(v),
                 "hotkey" if !v.is_empty() => c.hotkey = v.to_owned(),
+                "extra_hotkeys" => c.extra_hotkeys = parse_extra_hotkeys(v, &c.hotkey),
+                "resolution" => c.resolution = parse_resolution(v),
+                "cleanup_days" => c.cleanup_days = v.parse().unwrap_or(c.cleanup_days),
+                "cleanup_gb" => c.cleanup_gb = v.parse().unwrap_or(c.cleanup_gb),
+                "library_sort" if sorts().contains(&v) => c.library_sort = v.to_owned(),
+                "filename" if crate::clips::valid_template(v).is_ok() => c.filename = v.to_owned(),
                 "pause_without_game" => {
                     c.pause_without_game = bool_of(v).unwrap_or(c.pause_without_game)
                 }
@@ -227,7 +251,7 @@ impl Config {
         let p = path();
         std::fs::create_dir_all(p.parent().unwrap())?;
         let text = format!(
-            "duration = {}\nfps = {}\nquality = {}\nencoder = {}\ncodec = {}\naudio = {}\nmic = {}\nmic_device = {}\ntrack_game = {}\ntrack_voice = {}\ntrack_other = {}\ncapture = {}\noutput = {}\nhotkey = {}\npause_without_game = {}\ntoast = {}\nsound = {}\ncheck_updates = {}\n",
+            "duration = {}\nfps = {}\nquality = {}\nencoder = {}\ncodec = {}\naudio = {}\nmic = {}\nmic_device = {}\ntrack_game = {}\ntrack_voice = {}\ntrack_other = {}\ncapture = {}\noutput = {}\nhotkey = {}\nextra_hotkeys = {}\nresolution = {}\ncleanup_days = {}\ncleanup_gb = {}\nlibrary_sort = {}\nfilename = {}\npause_without_game = {}\ntoast = {}\nsound = {}\ncheck_updates = {}\n",
             self.duration,
             self.fps,
             self.quality.name(),
@@ -242,6 +266,12 @@ impl Config {
             self.capture.name(),
             self.output.display(),
             self.hotkey,
+            format_extra_hotkeys(&self.extra_hotkeys),
+            self.resolution.map_or("native".to_owned(), |h| h.to_string()),
+            self.cleanup_days,
+            self.cleanup_gb,
+            self.library_sort,
+            self.filename,
             self.pause_without_game,
             self.toast,
             self.sound,
@@ -279,11 +309,72 @@ impl Config {
             track_other,
             output,
             hotkey,
+            extra_hotkeys,
+            resolution,
+            cleanup_days,
+            cleanup_gb,
+            library_sort,
+            filename,
             pause_without_game,
             toast,
             sound,
             check_updates
         );
+    }
+}
+
+pub fn sorts() -> [&'static str; 4] {
+    ["newest", "oldest", "largest", "longest"]
+}
+
+/// `ctrl+alt+s:15, ctrl+alt+d:300` — up to 3 keys, lengths clamped to
+/// 15..=300; invalid entries and duplicates (of each other or of `hotkey`)
+/// are skipped.
+pub fn parse_extra_hotkeys(v: &str, primary: &str) -> Vec<(String, u32)> {
+    let norm = |c: &str| {
+        c.split('+')
+            .map(|p| p.trim().to_ascii_lowercase())
+            .filter(|p| !p.is_empty())
+            .collect::<Vec<_>>()
+            .join("+")
+    };
+    let mut seen = vec![norm(primary)];
+    let mut out = Vec::new();
+    for entry in v.split(',').map(str::trim).filter(|e| !e.is_empty()) {
+        let Some((combo, secs)) = entry.rsplit_once(':') else {
+            continue;
+        };
+        let Ok(secs) = secs.trim().parse::<u32>() else {
+            continue;
+        };
+        let combo = norm(combo);
+        if combo.is_empty() || crate::platform::hotkey::Hotkey::parse(&combo).is_err() {
+            continue;
+        }
+        if seen.contains(&combo) {
+            continue;
+        }
+        seen.push(combo.clone());
+        out.push((combo, secs.clamp(15, 300)));
+        if out.len() == 3 {
+            break;
+        }
+    }
+    out
+}
+
+pub fn format_extra_hotkeys(keys: &[(String, u32)]) -> String {
+    keys.iter()
+        .map(|(c, s)| format!("{c}:{s}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// `native` or a height: 1440, 1080, 720 (any positive height parses).
+pub fn parse_resolution(v: &str) -> Option<u32> {
+    match v {
+        "native" | "" | "0" => None,
+        _ => v.parse().ok().filter(|&h: &u32| h > 0),
     }
 }
 

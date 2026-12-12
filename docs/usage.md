@@ -6,7 +6,7 @@ The first time it starts, the library opens with a short welcome card: how it sp
 
 ## Hotkey
 
-On KDE, GNOME 48+ and Hyprland, Alt+S is registered through the GlobalShortcuts portal and shows up in the desktop's own shortcut settings; nothing else to do.
+On KDE and GNOME 48+, Alt+S is registered through the GlobalShortcuts portal and shows up in the desktop's own shortcut settings; on Hyprland, Flick binds the configured keys at runtime via Hyprland IPC if you haven't already bound `flick:save-clip` in your Hyprland config. Nothing else to do.
 
 Elsewhere (Sway, older GNOME, ...) the recorder reads keyboards from `/dev/input`, which needs the `input` group:
 

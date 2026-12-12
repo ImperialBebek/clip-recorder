@@ -89,7 +89,18 @@ fn describe(ev: &Event) -> (i32, String, String, f32) {
                 (false, 0) => video.clone(),
                 (false, b) => format!("{video} · {}", megabytes(b)),
             };
-            (1, format!("Saved {secs} s"), detail, 2.4)
+            let len = match secs.parse::<f64>() {
+                Ok(s) if s >= 60.0 => {
+                    let (m, r) = ((s / 60.0) as u64, (s % 60.0) as u64);
+                    if r == 0 {
+                        format!("{m} min")
+                    } else {
+                        format!("{m} min {r} s")
+                    }
+                }
+                _ => format!("{secs} s"),
+            };
+            (1, format!("Saved {len}"), detail, 2.4)
         }
         Event::Failed(reason) => (2, "Couldn't save".into(), reason.clone(), 6.0),
         Event::Notice(warn, heading, detail) => (

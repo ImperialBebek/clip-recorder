@@ -3,6 +3,58 @@ use gstreamer as gst;
 
 use crate::gst_util::{capsfilter, has, make};
 
+/// Watches the caps reaching the converter and points the capsfilter at
+/// `height` only when the source is taller, so the scaler element passes
+/// smaller sources through instead of blowing them up.
+fn downscale_probe(conv: &gst::Element, filter: &gst::Element, base: &str, height: Option<u32>) {
+    use gstreamer::prelude::*;
+    let Some(height) = height else { return };
+    let filter = filter.clone();
+    let base = base.to_owned();
+    conv.static_pad("sink").unwrap().add_probe(
+        gst::PadProbeType::EVENT_DOWNSTREAM,
+        move |_pad, info| {
+            let Some(gst::PadProbeData::Event(event)) = info.data.as_ref() else {
+                return gst::PadProbeReturn::Ok;
+            };
+            let gst::EventView::Caps(caps_event) = event.view() else {
+                return gst::PadProbeReturn::Ok;
+            };
+            let Some((w, h)) = caps_event
+                .caps()
+                .structure(0)
+                .and_then(|s| Some((s.get::<i32>("width").ok()?, s.get::<i32>("height").ok()?)))
+            else {
+                return gst::PadProbeReturn::Ok;
+            };
+            // Fix both sides: neither vapostproc nor videoscale keeps the
+            // aspect on its own, and an odd width breaks 4:2:0 encoders.
+            let caps = if h > height as i32 {
+                let w2 = (w as i64 * height as i64 / h as i64) as i32 & !1;
+                format!("{base},width={w2},height={height}")
+            } else {
+                base.clone()
+            };
+            if let Ok(caps) = caps.parse::<gst::Caps>() {
+                filter.set_property("caps", caps);
+            }
+            gst::PadProbeReturn::Ok
+        },
+    );
+}
+
+/// Scaler + capsfilter for a downscale to `height`; empty at native resolution,
+/// so the unscaled chain stays exactly what it was before scaling existed.
+fn scale_pair(scale_el: &str, base: &str, height: Option<u32>) -> Result<Vec<gst::Element>> {
+    let Some(height) = height else {
+        return Ok(vec![]);
+    };
+    let scale = make(scale_el, &[])?;
+    let filter = capsfilter(base)?;
+    downscale_probe(&scale, &filter, base, Some(height));
+    Ok(vec![scale, filter])
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Encoder {
     /// GStreamer `va` plugin (VA-API, Intel/AMD, GStreamer >= 1.22).
@@ -159,12 +211,18 @@ impl Encoder {
 
     /// Elements from raw frames to encoded access units, colour conversion included.
     /// Hardware paths convert on the GPU so DMA-BUF frames never touch the CPU.
-    pub fn elements(self, codec: Codec, kbps: u32, gop: u32) -> Result<Vec<gst::Element>> {
+    pub fn elements(
+        self,
+        codec: Codec,
+        kbps: u32,
+        gop: u32,
+        height: Option<u32>,
+    ) -> Result<Vec<gst::Element>> {
         if !self.supports(codec) {
             bail!("{} cannot encode {}", self.label(), codec.label());
         }
         if codec == Codec::Av1 {
-            return self.av1_elements(kbps, gop);
+            return self.av1_elements(kbps, gop, height);
         }
         let vendor = va_vendor();
         let va_kbps = va_bitrate(kbps, &vendor).to_string();
@@ -177,9 +235,17 @@ impl Encoder {
                 } else {
                     "vah264lpenc"
                 };
+                let conv = make("vapostproc", &[])?;
+                let filter = capsfilter("video/x-raw(memory:VAMemory),format=NV12")?;
+                downscale_probe(
+                    &conv,
+                    &filter,
+                    "video/x-raw(memory:VAMemory),format=NV12",
+                    height,
+                );
                 vec![
-                    make("vapostproc", &[])?,
-                    capsfilter("video/x-raw(memory:VAMemory),format=NV12")?,
+                    conv,
+                    filter,
                     make(
                         enc,
                         &[
@@ -194,9 +260,15 @@ impl Encoder {
                     )?,
                 ]
             }
-            Encoder::Vaapi => vec![
-                make("vaapipostproc", &[])?,
-                make(
+            Encoder::Vaapi => {
+                let conv = make("vaapipostproc", &[])?;
+                let mut chain = vec![conv.clone()];
+                if height.is_some() {
+                    let filter = capsfilter("video/x-raw(memory:VASurface)")?;
+                    downscale_probe(&conv, &filter, "video/x-raw(memory:VASurface)", height);
+                    chain.push(filter);
+                }
+                chain.push(make(
                     "vaapih264enc",
                     &[
                         ("rate-control", "cbr"),
@@ -205,44 +277,59 @@ impl Encoder {
                         ("max-bframes", "0"),
                         ("tune", "low-power"),
                     ],
-                )?,
-            ],
+                )?);
+                chain
+            }
             Encoder::Nvenc => {
+                let props: &[(&str, &str)] = &[
+                    ("rc-mode", "cbr"),
+                    ("bitrate", &kbps),
+                    ("gop-size", &gop),
+                    ("b-frames", "0"),
+                    ("zerolatency", "true"),
+                ];
                 if has("nvcudah264enc") && has("cudaupload") && has("cudaconvert") {
-                    vec![
-                        make("cudaupload", &[])?,
-                        make("cudaconvert", &[])?,
-                        make(
-                            "nvcudah264enc",
-                            &[
-                                ("rc-mode", "cbr"),
-                                ("bitrate", &kbps),
-                                ("gop-size", &gop),
-                                ("b-frames", "0"),
-                                ("zerolatency", "true"),
-                            ],
-                        )?,
-                    ]
+                    let mut chain = vec![];
+                    if height.is_some() && !has("cudascale") {
+                        chain.extend(scale_pair("videoscale", "video/x-raw", height)?);
+                    }
+                    chain.push(make("cudaupload", &[])?);
+                    chain.push(make("cudaconvert", &[])?);
+                    // cudaconvert output keeps the source size, which is what
+                    // the scaler's probe needs to decide.
+                    if height.is_some() && has("cudascale") {
+                        chain.extend(scale_pair(
+                            "cudascale",
+                            "video/x-raw(memory:CUDAMemory)",
+                            height,
+                        )?);
+                    }
+                    chain.push(make("nvcudah264enc", props)?);
+                    chain
                 } else {
-                    vec![
-                        make("videoconvert", &[])?,
-                        make(
-                            "nvh264enc",
-                            &[
-                                ("rc-mode", "cbr"),
-                                ("bitrate", &kbps),
-                                ("gop-size", &gop),
-                                ("bframes", "0"),
-                                ("zerolatency", "true"),
-                            ],
-                        )?,
-                    ]
+                    let mut chain = vec![make("videoconvert", &[])?];
+                    chain.extend(scale_pair("videoscale", "video/x-raw", height)?);
+                    chain.push(make(
+                        "nvh264enc",
+                        &[
+                            ("rc-mode", "cbr"),
+                            ("bitrate", &kbps),
+                            ("gop-size", &gop),
+                            ("bframes", "0"),
+                            ("zerolatency", "true"),
+                        ],
+                    )?);
+                    chain
                 }
             }
-            Encoder::X264 => vec![
-                make("videoconvert", &[])?,
-                capsfilter("video/x-raw,format=I420")?,
-                make(
+            Encoder::X264 => {
+                let mut chain = vec![make("videoconvert", &[])?];
+                if height.is_some() {
+                    chain.extend(scale_pair("videoscale", "video/x-raw,format=I420", height)?);
+                } else {
+                    chain.push(capsfilter("video/x-raw,format=I420")?);
+                }
+                chain.push(make(
                     "x264enc",
                     &[
                         ("tune", "zerolatency"),
@@ -251,14 +338,15 @@ impl Encoder {
                         ("key-int-max", &gop),
                         ("bframes", "0"),
                     ],
-                )?,
-            ],
+                )?);
+                chain
+            }
         })
     }
 }
 
 impl Encoder {
-    fn av1_elements(self, kbps: u32, gop: u32) -> Result<Vec<gst::Element>> {
+    fn av1_elements(self, kbps: u32, gop: u32, height: Option<u32>) -> Result<Vec<gst::Element>> {
         let kbps = kbps.to_string();
         let gop = gop.to_string();
         Ok(match self {
@@ -268,9 +356,17 @@ impl Encoder {
                 } else {
                     "vaav1lpenc"
                 };
+                let conv = make("vapostproc", &[])?;
+                let filter = capsfilter("video/x-raw(memory:VAMemory),format=NV12")?;
+                downscale_probe(
+                    &conv,
+                    &filter,
+                    "video/x-raw(memory:VAMemory),format=NV12",
+                    height,
+                );
                 vec![
-                    make("vapostproc", &[])?,
-                    capsfilter("video/x-raw(memory:VAMemory),format=NV12")?,
+                    conv,
+                    filter,
                     make(
                         enc,
                         &[
@@ -294,13 +390,26 @@ impl Encoder {
                     ("zerolatency", "true"),
                 ];
                 if has("cudaupload") && has("cudaconvert") {
-                    vec![
-                        make("cudaupload", &[])?,
-                        make("cudaconvert", &[])?,
-                        make("nvav1enc", props)?,
-                    ]
+                    let mut chain = vec![];
+                    if height.is_some() && !has("cudascale") {
+                        chain.extend(scale_pair("videoscale", "video/x-raw", height)?);
+                    }
+                    chain.push(make("cudaupload", &[])?);
+                    chain.push(make("cudaconvert", &[])?);
+                    if height.is_some() && has("cudascale") {
+                        chain.extend(scale_pair(
+                            "cudascale",
+                            "video/x-raw(memory:CUDAMemory)",
+                            height,
+                        )?);
+                    }
+                    chain.push(make("nvav1enc", props)?);
+                    chain
                 } else {
-                    vec![make("videoconvert", &[])?, make("nvav1enc", props)?]
+                    let mut chain = vec![make("videoconvert", &[])?];
+                    chain.extend(scale_pair("videoscale", "video/x-raw", height)?);
+                    chain.push(make("nvav1enc", props)?);
+                    chain
                 }
             }
             Encoder::Vaapi | Encoder::X264 => bail!("{} cannot encode AV1", self.label()),
@@ -410,5 +519,100 @@ mod tests {
                 (Encoder::Nvenc, Codec::H264)
             ]
         );
+    }
+}
+
+#[cfg(test)]
+mod chain_tests {
+    use super::*;
+    use gstreamer::prelude::*;
+
+    fn names(chain: &[gst::Element]) -> Vec<String> {
+        chain
+            .iter()
+            .map(|e| {
+                e.factory()
+                    .map(|f| f.name().to_string())
+                    .unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// Without a resolution cap every chain must be element-for-element what
+    /// it was before scaling existed — no extra scalers or capsfilters.
+    #[test]
+    fn native_resolution_keeps_original_chains() {
+        gst::init().unwrap();
+        for enc in Encoder::AUTO_ORDER {
+            if !enc.available() {
+                continue;
+            }
+            for codec in [Codec::H264, Codec::Av1] {
+                if !enc.supports(codec) {
+                    continue;
+                }
+                let chain = enc.elements(codec, 12_000, 60, None).unwrap();
+                let got = names(&chain);
+                let want: Vec<&str> = match (enc, codec) {
+                    (Encoder::Va, Codec::H264) => vec![
+                        "vapostproc",
+                        "capsfilter",
+                        if has("vah264enc") {
+                            "vah264enc"
+                        } else {
+                            "vah264lpenc"
+                        },
+                    ],
+                    (Encoder::Va, Codec::Av1) => vec![
+                        "vapostproc",
+                        "capsfilter",
+                        if has("vaav1enc") {
+                            "vaav1enc"
+                        } else {
+                            "vaav1lpenc"
+                        },
+                    ],
+                    (Encoder::Vaapi, Codec::H264) => {
+                        vec!["vaapipostproc", "vaapih264enc"]
+                    }
+                    (Encoder::Nvenc, Codec::H264) => {
+                        if has("nvcudah264enc") && has("cudaupload") && has("cudaconvert") {
+                            vec!["cudaupload", "cudaconvert", "nvcudah264enc"]
+                        } else {
+                            vec!["videoconvert", "nvh264enc"]
+                        }
+                    }
+                    (Encoder::Nvenc, Codec::Av1) => {
+                        if has("cudaupload") && has("cudaconvert") {
+                            vec!["cudaupload", "cudaconvert", "nvav1enc"]
+                        } else {
+                            vec!["videoconvert", "nvav1enc"]
+                        }
+                    }
+                    (Encoder::X264, Codec::H264) => {
+                        vec!["videoconvert", "capsfilter", "x264enc"]
+                    }
+                    _ => continue,
+                };
+                assert_eq!(got, want, "{} {}", enc.name(), codec.name());
+            }
+        }
+    }
+
+    #[test]
+    fn downscale_inserts_scaler() {
+        gst::init().unwrap();
+        for enc in Encoder::AUTO_ORDER {
+            if !enc.available() || !enc.supports(Codec::H264) {
+                continue;
+            }
+            let native = names(&enc.elements(Codec::H264, 12_000, 60, None).unwrap());
+            let scaled = names(&enc.elements(Codec::H264, 12_000, 60, Some(720)).unwrap());
+            assert!(
+                scaled.len() > native.len() || enc == Encoder::Va,
+                "{} scaling adds no element",
+                enc.name()
+            );
+        }
     }
 }
