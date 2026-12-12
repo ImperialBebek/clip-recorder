@@ -1,7 +1,7 @@
 //! Hyprland runtime keybind helper via `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE`.
 //!
 //! `xdg-desktop-portal-hyprland` registers `GlobalShortcuts` targets (such as
-//! `clip-recorder:save-clip`) without automatically binding their
+//! `flick:save-clip`) without automatically binding their
 //! `preferred_trigger` keys. This module binds those triggers at runtime (using
 //! Lua `eval` on Hyprland 0.57+ or `keyword bindn` on older versions), avoids
 //! clobbering existing binds, and re-applies them on `configreloaded`.
@@ -560,28 +560,28 @@ mod tests {
     fn resolves_global_and_exec_targets() {
         let bindings = vec![("alt+s".into(), None), ("ctrl+alt+s".into(), Some(30))];
         let globals = vec![
-            "clip-recorder:save-clip".into(),
-            "clip-recorder:save-clip-2".into(),
+            "flick:save-clip".into(),
+            "flick:save-clip-2".into(),
         ];
         let specs = build_specs(&bindings, &globals, true, None).unwrap();
         assert_eq!(
             specs[0].target,
-            Target::Global("clip-recorder:save-clip".into())
+            Target::Global("flick:save-clip".into())
         );
         assert_eq!(
             specs[1].target,
-            Target::Global("clip-recorder:save-clip-2".into())
+            Target::Global("flick:save-clip-2".into())
         );
 
         let exec_specs =
-            build_specs(&bindings, &[], false, Some("/opt/my app/clip-recorder")).unwrap();
+            build_specs(&bindings, &[], false, Some("/opt/my app/flick")).unwrap();
         assert_eq!(
             exec_specs[0].target,
-            Target::Exec("'/opt/my app/clip-recorder' save".into())
+            Target::Exec("'/opt/my app/flick' save".into())
         );
         assert_eq!(
             exec_specs[1].target,
-            Target::Exec("'/opt/my app/clip-recorder' save 30".into())
+            Target::Exec("'/opt/my app/flick' save 30".into())
         );
     }
 }
