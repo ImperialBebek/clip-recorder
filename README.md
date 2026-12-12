@@ -117,7 +117,8 @@ Clicking a clip opens the built-in player: video on top, and below it one timeli
 
 ```
 clip-recorder [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
-clip-recorder save              save a clip from the running recorder
+clip-recorder save [--last <SECS>]  save a clip from the running recorder
+                                (--last saves only the last SECS, 15-300)
 clip-recorder pause|resume      pause or resume the buffer (pausing frees its RAM)
 clip-recorder reselect          choose the screen to record again
 clip-recorder status            print the recorder's state
@@ -145,7 +146,7 @@ clip-recorder quit              stop the running recorder
 
 ### Settings
 
-The library's popover sets Quality (Light/High/Max), Duration (30/60/120 s), the App audio tracks (Game / Voice chat / Other apps) and the Microphone (Off / System default / a specific device); the encoder is picked automatically, with an AV1 / H.264 switch when the GPU supports AV1, and so is the folder. Both live in `~/.config/clip-recorder/config`, which the running recorder applies at once: buffer length on the next keyframe, encoder, quality, frame rate and audio by restarting the encoder (the buffer starts over). Command-line options override the file for that run. The file is plain `key = value`:
+The library's popover sets Quality (Light/High/Max), Duration (30 s to 10 min), Frame rate (30/60/120/144), Resolution (Native or a downscale to 1440p/1080p/720p), the App audio tracks (Game / Voice chat / Other apps) and the Microphone (Off / System default / a specific device); the encoder is picked automatically, with an AV1 / H.264 switch when the GPU supports AV1, and so is the folder. Its Save keys section edits the primary save key and up to three extra keys that each save only their own length of the buffer (15 s to 5 min), the Library section sets automatic cleanup (age and folder size, both moving clips to the Trash, favourites exempt) and the file name template. Both live in `~/.config/clip-recorder/config`, which the running recorder applies at once: buffer length on the next keyframe, encoder, quality, frame rate and audio by restarting the encoder (the buffer starts over). Command-line options override the file for that run. The file is plain `key = value`:
 
 ```
 duration = 60
@@ -161,7 +162,13 @@ mic = auto              # your microphone, saved as its own audio track
 mic_device =            # empty: system default; else a source name from the library's Microphone list or `pactl list short sources`
 capture = auto            # auto: the game's window on KDE, else a portal screen (read at startup); screen: always a screen
 output = ~/Videos/Clips
-hotkey = alt+s            # read at startup
+hotkey = alt+s            # the primary save key: the whole buffer
+extra_hotkeys =           # up to 3 extra save keys as combo:secs (secs clamped to 15-300), e.g. ctrl+alt+s:15, ctrl+alt+d:300
+resolution = native       # native, or downscale to a height: 1440, 1080, 720 (smaller sources stay native)
+cleanup_days = 0          # clips older than this many days go to the Trash; 0 keeps them forever
+cleanup_gb = 0            # oldest clips go to the Trash when the folder exceeds this many GB; 0 is no limit
+library_sort = newest     # newest, oldest, largest, longest
+filename = {game}_{date}_{time}  # clip names; exactly one {game} required, {date} and {time} optional
 pause_without_game = false
 toast = true
 sound = true              # chime when a clip is saved

@@ -70,6 +70,8 @@ pub struct Settings {
     pub track_game: bool,
     pub track_voice: bool,
     pub track_other: bool,
+    /// Scale the video down to this height; `None` keeps the source size.
+    pub resolution: Option<u32>,
 }
 
 /// One per-app category pipeline: a silence-fed mixer that app streams can
@@ -686,7 +688,7 @@ fn build_video(
         ],
     };
     chain.extend(rate_cap(s.fps.max(1))?);
-    chain.extend(enc.elements(codec, kbps, s.fps.max(1))?);
+    chain.extend(enc.elements(codec, kbps, s.fps.max(1), s.resolution)?);
     let parser: &[(&str, &str)] = match codec {
         Codec::H264 => &[("config-interval", "-1")],
         Codec::Av1 => &[],
@@ -873,6 +875,7 @@ mod tests {
         gst::init().unwrap();
         let ring = Arc::new(Mutex::new(Ring::new(gst::ClockTime::from_seconds(30))));
         let settings = Settings {
+            resolution: None,
             fps: 30,
             kbps: 4000,
             kbps_from_preset: false,
@@ -909,6 +912,7 @@ mod tests {
     fn stopped_recorder_frees_pipelines() {
         gst::init().unwrap();
         let settings = Settings {
+            resolution: None,
             fps: 30,
             kbps: 4000,
             kbps_from_preset: false,

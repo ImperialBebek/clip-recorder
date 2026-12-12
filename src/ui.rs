@@ -137,7 +137,169 @@ fn map_selection(ui: &Library, f: impl Fn(usize, bool) -> bool) {
 }
 
 const QUALITY: [Quality; 3] = [Quality::Light, Quality::High, Quality::Max];
-const DURATIONS: [u32; 3] = [30, 60, 120];
+const DURATIONS: [u32; 5] = [30, 60, 120, 300, 600];
+const FPSS: [u32; 4] = [30, 60, 120, 144];
+const RESOLUTIONS: [Option<u32>; 4] = [None, Some(1440), Some(1080), Some(720)];
+const KEEP_DAYS: [u32; 4] = [0, 7, 30, 90];
+const FOLDER_GB: [u32; 4] = [0, 20, 50, 100];
+const KEY_LENGTHS: [u32; 5] = [15, 30, 60, 120, 300];
+
+/// "30 s" under a minute, "2 min" from one on: buffer length for prose.
+fn window_label(secs: u32) -> String {
+    if secs >= 60 {
+        match (secs / 60, secs % 60) {
+            (m, 0) => format!("{m} min"),
+            (m, r) => format!("{m} min {r} s"),
+        }
+    } else {
+        format!("{secs} s")
+    }
+}
+
+/// The save key a capture produced: `ctrl+alt+s`, bare `f9` allowed.
+fn combo_of(text: &str, ctrl: bool, alt: bool, shift: bool, meta: bool) -> Result<String, String> {
+    let mut chars = text.chars();
+    let Some(c) = chars.next() else {
+        return Err("Not a key".into());
+    };
+    if chars.next().is_some() {
+        return Err("Not a key".into());
+    }
+    let key = if c.is_ascii_alphanumeric() {
+        if !(ctrl || alt || shift || meta) {
+            return Err("Letter and digit keys need a modifier".into());
+        }
+        c.to_ascii_lowercase().to_string()
+    } else if ('\u{F704}'..='\u{F71C}').contains(&c) {
+        format!("f{}", c as u32 - 0xF703)
+    } else {
+        return Err("Use a letter, digit or F1\u{2013}F24 key".into());
+    };
+    let mut parts = Vec::new();
+    if ctrl {
+        parts.push("ctrl");
+    }
+    if alt {
+        parts.push("alt");
+    }
+    if shift {
+        parts.push("shift");
+    }
+    if meta {
+        parts.push("super");
+    }
+    parts.push(&key);
+    Ok(parts.join("+"))
+}
+
+/// `ctrl+alt+s` normalised for duplicate checks: lowercase, modifiers sorted.
+fn combo_of_norm(combo: &str) -> String {
+    let mut parts: Vec<String> = combo
+        .split('+')
+        .map(|p| p.trim().to_ascii_lowercase())
+        .filter(|p| !p.is_empty())
+        .collect();
+    let key = parts.pop().unwrap_or_default();
+    parts.sort();
+    parts.push(key);
+    parts.join("+")
+}
+
+/// Compares a configured combo with the desktop's trigger spelling, loosely:
+/// `ctrl+alt+s` matches `CTRL+ALT+s` but not `ALT+s`.
+fn same_combo(a: &str, b: &str) -> bool {
+    let norm = |s: &str| s.to_ascii_lowercase().replace(' ', "");
+    norm(a) == norm(b)
+}
+
+/// Pending extra rows the user added but hasn't captured a key for: their
+/// lengths, oldest first. They live in the window only until a key lands.
+type PendingSlots = Rc<RefCell<Vec<u32>>>;
+
+/// Rebuilds the settings panel's save-key rows: primary, configured extras, pending.
+fn sync_save_keys(ui: &Library, cfg: &Config, status: Option<&Status>, pending: &PendingSlots) {
+    let actuals: Vec<(String, u32)> = status
+        .map(|s| {
+            get(s, "hotkeys")
+                .split(',')
+                .filter(|e| !e.is_empty())
+                .filter_map(|e| {
+                    let (combo, secs) = e.rsplit_once(':')?;
+                    Some((combo.to_owned(), secs.parse().unwrap_or(0)))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut rows = Vec::new();
+    let mut push = |combo: &str, secs: u32, index: usize| {
+        let pretty = crate::daemon::pretty_combo(combo);
+        let actual = actuals
+            .get(index)
+            .filter(|_| !combo.is_empty())
+            .filter(|(a, _)| !same_combo(a, &pretty) && !same_combo(a, combo))
+            .map(|(a, _)| a.clone())
+            .unwrap_or_default();
+        rows.push(SaveKey {
+            combo: pretty.into(),
+            actual: actual.into(),
+            secs: secs as i32,
+        });
+    };
+    push(&cfg.hotkey, 0, 0);
+    for (i, (combo, secs)) in cfg.extra_hotkeys.iter().enumerate() {
+        push(combo, *secs, i + 1);
+    }
+    for secs in pending.borrow().iter() {
+        rows.push(SaveKey {
+            combo: "".into(),
+            actual: "".into(),
+            secs: *secs as i32,
+        });
+    }
+    ui.set_save_keys(ModelRc::new(VecModel::from(rows)));
+}
+
+/// The live note of the cleanup rows: how many clips the plan would trash.
+fn cleanup_note(clips: &[clips::Clip], dir: &Path, cfg: &Config) -> String {
+    let favourites = clips::load_favorites(dir);
+    let plan = clips::cleanup_plan(
+        clips,
+        cfg.cleanup_days,
+        cfg.cleanup_gb,
+        &favourites,
+        SystemTime::now(),
+    );
+    let what = if plan.is_empty() {
+        "Nothing to clean up".to_owned()
+    } else {
+        format!(
+            "Old clips go to the Trash \u{b7} {} clip{} now",
+            plan.len(),
+            if plan.len() == 1 { "" } else { "s" }
+        )
+    };
+    format!("{what} \u{b7} the Trash doesn't free disk space until emptied")
+}
+
+/// Validates the filename row's text, writes valid templates, and fills in
+/// the preview and error text.
+fn sync_filename(ui: &Library) {
+    let text = ui.get_filename().to_string();
+    let error = match clips::valid_template(&text) {
+        Ok(()) => {
+            let cfg = Config::load();
+            if text != cfg.filename {
+                let t = text.clone();
+                change("filename", move |c| c.filename = t);
+            }
+            String::new()
+        }
+        Err(e) => e,
+    };
+    ui.set_filename_error(error.into());
+    ui.set_filename_preview(clips::preview_name(&text).into());
+}
+
 const AUDIO_KBPS: u64 = 160;
 
 /// Writes one change to the config file and tells the recorder to reload it.
@@ -496,6 +658,9 @@ pub fn library() -> Result<()> {
         ipc::tell_library(&activation.map_or("focus".to_owned(), |t| format!("focus {t}")));
         return Ok(());
     };
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
+    ui.set_update_status("Check GitHub releases for a newer version.".into());
+    ui.set_check_updates(Config::load().check_updates);
     // Every card the folder holds; `clips` on the window is the filtered
     // view of this, so filtering never re-lists files or re-loads thumbs.
     let master: Rc<RefCell<Vec<ClipCard>>> = Rc::default();
@@ -511,8 +676,13 @@ pub fn library() -> Result<()> {
     let games = game_worker(game_done.clone());
     let output = Rc::new(RefCell::new(String::new()));
     let listed: Rc<RefCell<Option<Vec<(PathBuf, SystemTime)>>>> = Rc::default();
+    // The cleanup config the note was last computed for, so the plan — which
+    // parses every clip — only reruns when it or the listing changes.
+    let cleanup_sync: Rc<RefCell<Option<(u32, u32, String)>>> = Rc::default();
     // Device ids backing the "Microphone" choices, aligned with indices 2+.
     let mic_ids: Rc<RefCell<Vec<String>>> = Rc::default();
+    // Extra save-key rows added in the settings panel but not yet captured.
+    let pending_slots: PendingSlots = Rc::default();
 
     // "Off", "System default", then one row per capture source. A configured
     // device that is gone stays selectable as "Unavailable device".
@@ -760,6 +930,12 @@ pub fn library() -> Result<()> {
             ui.set_export_status("".into());
             ui.set_playing(true);
             ui.set_player_open(true);
+            ui.set_player_favorite({
+                let favs = clips::load_favorites(path.parent().unwrap_or(Path::new(".")));
+                path.file_name()
+                    .map(|n| favs.contains(n.to_string_lossy().as_ref()))
+                    .unwrap_or(false)
+            });
             // Where the trims can snap to; a stale result for the previous
             // clip is dropped via the generation check.
             *trim_keys.lock().unwrap() = (gen, Vec::new());
@@ -973,7 +1149,8 @@ pub fn library() -> Result<()> {
                 ui.set_game_filter("".into());
             }
             let gf = ui.get_game_filter();
-            let exported = ui.get_exported_only();
+            let mode = ui.get_filter_mode();
+            let needle = ui.get_search().to_string().to_lowercase();
             let selected: HashSet<SharedString> = if keep_sel {
                 ui.get_clips()
                     .iter()
@@ -1016,15 +1193,43 @@ pub fn library() -> Result<()> {
             ui.set_header_title(title.into());
             ui.set_games(ModelRc::new(VecModel::from(chips)));
             ui.set_total_count(cards.len() as i32);
+            let matches = |c: &&ClipCard| {
+                if !gf.is_empty() && c.game != gf {
+                    return false;
+                }
+                if mode == 1 && !c.favorite {
+                    return false;
+                }
+                if mode == 2 && !c.exported {
+                    return false;
+                }
+                if !needle.is_empty() {
+                    let file = Path::new(c.path.as_str())
+                        .file_name()
+                        .map(|n| n.to_string_lossy().to_lowercase())
+                        .unwrap_or_default();
+                    if !c.title.to_lowercase().contains(&needle) && !file.contains(&needle) {
+                        return false;
+                    }
+                }
+                true
+            };
             let mut visible: Vec<ClipCard> = cards
                 .iter()
-                .filter(|c| (gf.is_empty() || c.game == gf) && (!exported || c.exported))
+                .filter(matches)
                 .cloned()
                 .map(|mut c| {
                     c.selected = selected.contains(&c.path);
                     c
                 })
                 .collect();
+            // The master list is newest-first; the other sorts reorder here.
+            match ui.get_sort() {
+                1 => visible.reverse(),
+                2 => visible.sort_by(|a, b| b.mb.total_cmp(&a.mb)),
+                3 => visible.sort_by(|a, b| b.secs.total_cmp(&a.secs)),
+                _ => {}
+            }
             // The scope is every clip the game filter lets through; the
             // Exported segment can narrow it further.
             let scope = cards
@@ -1032,7 +1237,7 @@ pub fn library() -> Result<()> {
                 .filter(|c| gf.is_empty() || c.game == gf)
                 .count();
             ui.set_header_count(
-                if exported {
+                if mode != 0 || !needle.is_empty() {
                     format!("{} of {scope} clips", visible.len())
                 } else if scope == 1 {
                     "1 clip".to_owned()
@@ -1078,6 +1283,7 @@ pub fn library() -> Result<()> {
         let game_pending = game_pending.clone();
         let games = games.clone();
         let apply_filter = apply_filter.clone();
+        let pending_slots = pending_slots.clone();
         move || {
             let Some(ui) = ui.upgrade() else { return };
             let s = ipc::status().ok();
@@ -1151,6 +1357,51 @@ pub fn library() -> Result<()> {
             ui.set_quality(q.map_or(-1, |i| i as i32));
             let d = DURATIONS.iter().position(|&x| x == window);
             ui.set_duration(d.map_or(-1, |i| i as i32));
+            ui.set_window_label(window_label(window).into());
+            let fps = s.as_ref().map_or(cfg.fps, |s| num(s, "fps") as u32);
+            ui.set_fps_sel(FPSS.iter().position(|&x| x == fps).map_or(-1, |i| i as i32));
+            let res = s
+                .as_ref()
+                .map_or(cfg.resolution, |s| match get(s, "resolution") {
+                    "native" | "" => None,
+                    v => v.parse().ok(),
+                });
+            ui.set_resolution(
+                RESOLUTIONS
+                    .iter()
+                    .position(|&x| x == res)
+                    .map_or(0, |i| i as i32),
+            );
+            ui.set_keep_clips(
+                KEEP_DAYS
+                    .iter()
+                    .position(|&x| x == cfg.cleanup_days)
+                    .map_or(0, |i| i as i32),
+            );
+            ui.set_folder_limit(
+                FOLDER_GB
+                    .iter()
+                    .position(|&x| x == cfg.cleanup_gb)
+                    .map_or(0, |i| i as i32),
+            );
+            ui.set_sort(
+                config::sorts()
+                    .iter()
+                    .position(|&x| x == cfg.library_sort)
+                    .map_or(0, |i| i as i32),
+            );
+            if let Some(upd) = s.as_ref().map(|s| get(s, "update")).filter(|u| !u.is_empty()) {
+                if !ui.get_update_busy() && ui.get_update_available().as_str() != upd {
+                    ui.set_update_available(upd.into());
+                    ui.set_update_status(format!("Version v{upd} is available.").into());
+                    ui.set_update_error("".into());
+                }
+            }
+            sync_save_keys(&ui, &cfg, s.as_ref(), &pending_slots);
+            if ui.get_filename().is_empty() {
+                ui.set_filename(cfg.filename.clone().into());
+            }
+            sync_filename(&ui);
             let mbps = kbps as f64 / 1000.0;
             let codec_label = s.as_ref().map(|s| get(s, "codec")).unwrap_or_default();
             let note = [video.as_str(), codec_label, &format!("{mbps:.0} Mb/s")]
@@ -1198,9 +1449,19 @@ pub fn library() -> Result<()> {
 
             let dir_changed = *output.borrow() != dir;
             *output.borrow_mut() = dir.clone();
-            let clips = clips::list(dir.as_ref());
+            let clips = clips::list(dir.as_ref(), &cfg.filename);
             let sig: Vec<_> = clips.iter().map(|c| (c.path.clone(), c.modified)).collect();
-            if !dir_changed && listed.borrow().as_ref() == Some(&sig) {
+            let unchanged = !dir_changed && listed.borrow().as_ref() == Some(&sig);
+            let cleanup_cfg = (cfg.cleanup_days, cfg.cleanup_gb, cfg.filename.clone());
+            if !unchanged || cleanup_sync.borrow().as_ref() != Some(&cleanup_cfg) {
+                ui.set_cleanup_note(if cleanup_cfg.0 > 0 || cleanup_cfg.1 > 0 {
+                    cleanup_note(&clips, dir.as_ref(), &cfg).into()
+                } else {
+                    "".into()
+                });
+                *cleanup_sync.borrow_mut() = Some(cleanup_cfg);
+            }
+            if unchanged {
                 return;
             }
             *listed.borrow_mut() = Some(sig);
@@ -1211,6 +1472,7 @@ pub fn library() -> Result<()> {
             );
             let old = ui.get_clips();
             let infos = game_infos.borrow();
+            let favourites = clips::load_favorites(dir.as_ref());
             let cards: Vec<ClipCard> = clips
                 .into_iter()
                 .map(|c| {
@@ -1248,6 +1510,13 @@ pub fn library() -> Result<()> {
                         exported: c.exported,
                         icon: info.and_then(|g| g.icon.clone()).unwrap_or_default(),
                         size: format!("{} MB", (c.bytes + 500_000) / 1_000_000).into(),
+                        favorite: c
+                            .path
+                            .file_name()
+                            .map(|n| favourites.contains(n.to_string_lossy().as_ref()))
+                            .unwrap_or(false),
+                        mb: c.bytes as f32 / 1_000_000.0,
+                        secs: c.seconds.unwrap_or(0.0) as f32,
                         prev: -1,
                     }
                 })
@@ -1568,11 +1837,85 @@ pub fn library() -> Result<()> {
         let weak = ui.as_weak();
         let apply_filter = apply_filter.clone();
         let anchor = anchor.clone();
-        ui.on_toggle_exported(move || {
+        ui.on_set_filter_mode(move |mode| {
             let Some(ui) = weak.upgrade() else { return };
             anchor.set(None);
-            ui.set_exported_only(!ui.get_exported_only());
+            ui.set_filter_mode(mode);
             apply_filter(&ui, false);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let apply_filter = apply_filter.clone();
+        let anchor = anchor.clone();
+        ui.on_search_edited(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            anchor.set(None);
+            apply_filter(&ui, false);
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let apply_filter = apply_filter.clone();
+        let anchor = anchor.clone();
+        ui.on_set_sort(move |i| {
+            let Some(ui) = weak.upgrade() else { return };
+            anchor.set(None);
+            ui.set_sort(i);
+            apply_filter(&ui, false);
+            if let Some(&name) = config::sorts().get(i as usize) {
+                change("library_sort", move |c| c.library_sort = name.to_owned());
+            }
+        });
+    }
+    // Flips the favourite marker of one clip file everywhere it shows.
+    let toggle_fav = {
+        let master = master.clone();
+        let apply_filter = apply_filter.clone();
+        let player_path = player_path.clone();
+        move |ui: &Library, path: &Path| {
+            let Some(dir) = path.parent().map(|d| d.to_path_buf()) else {
+                return;
+            };
+            let Some(name) = path.file_name().map(|n| n.to_string_lossy().into_owned()) else {
+                return;
+            };
+            let on = clips::toggle_favorite(&dir, &name);
+            let path_str = path.display().to_string();
+            let mut found = false;
+            for c in master.borrow_mut().iter_mut() {
+                if c.path == path_str {
+                    c.favorite = on;
+                    found = true;
+                }
+            }
+            if player_path.borrow().as_deref() == Some(path) {
+                ui.set_player_favorite(on);
+            }
+            if found {
+                apply_filter(ui, true);
+            }
+        }
+    };
+    let toggle_fav = Rc::new(toggle_fav);
+    {
+        let weak = ui.as_weak();
+        let toggle_fav = toggle_fav.clone();
+        ui.on_toggle_favorite(move |path| {
+            if let Some(ui) = weak.upgrade() {
+                (*toggle_fav)(&ui, Path::new(path.as_str()));
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        let toggle_fav = toggle_fav.clone();
+        let player_path = player_path.clone();
+        ui.on_toggle_player_favorite(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if let Some(p) = player_path.borrow().clone() {
+                (*toggle_fav)(&ui, &p);
+            }
         });
     }
     ui.on_change_screen(|| request_async("reselect"));
@@ -1592,6 +1935,232 @@ pub fn library() -> Result<()> {
     ui.on_set_duration(|i| {
         if let Some(&secs) = DURATIONS.get(i as usize) {
             change("duration", move |c| c.duration = secs);
+        }
+    });
+    ui.on_set_fps(|i| {
+        if let Some(&fps) = FPSS.get(i as usize) {
+            change("fps", move |c| c.fps = fps);
+        }
+    });
+    ui.on_set_resolution(|i| {
+        if let Some(&res) = RESOLUTIONS.get(i as usize) {
+            change("resolution", move |c| c.resolution = res);
+        }
+    });
+    // A cleanup setting whose plan would trash clips waits for the inline
+    // confirm instead of writing straight away: (days, gb) of the candidate.
+    let pending_cleanup: Rc<RefCell<Option<(u32, u32)>>> = Rc::default();
+    let offer_cleanup = {
+        let pending_cleanup = pending_cleanup.clone();
+        move |ui: &Library, days: u32, gb: u32| {
+            let cfg = Config::load();
+            if days == cfg.cleanup_days && gb == cfg.cleanup_gb {
+                *pending_cleanup.borrow_mut() = None;
+                ui.set_cleanup_confirm("".into());
+                return;
+            }
+            let clips = clips::list(&cfg.output, &cfg.filename);
+            let favourites = clips::load_favorites(&cfg.output);
+            let plan = clips::cleanup_plan(&clips, days, gb, &favourites, SystemTime::now());
+            if plan.is_empty() {
+                *pending_cleanup.borrow_mut() = None;
+                ui.set_cleanup_confirm("".into());
+                change("cleanup_days", move |c| {
+                    c.cleanup_days = days;
+                    c.cleanup_gb = gb;
+                });
+            } else {
+                *pending_cleanup.borrow_mut() = Some((days, gb));
+                ui.set_cleanup_confirm(
+                    format!(
+                        "Moves {} clip{} to the Trash now.",
+                        plan.len(),
+                        if plan.len() == 1 { "" } else { "s" }
+                    )
+                    .into(),
+                );
+                // The Segmented already moved; put it back on the written
+                // value until the confirm decides.
+                ui.set_keep_clips(
+                    KEEP_DAYS
+                        .iter()
+                        .position(|&x| x == cfg.cleanup_days)
+                        .map_or(0, |i| i as i32),
+                );
+                ui.set_folder_limit(
+                    FOLDER_GB
+                        .iter()
+                        .position(|&x| x == cfg.cleanup_gb)
+                        .map_or(0, |i| i as i32),
+                );
+            }
+        }
+    };
+    {
+        let weak = ui.as_weak();
+        let offer_cleanup = offer_cleanup.clone();
+        ui.on_set_keep_clips(move |i| {
+            if let (Some(ui), Some(&days)) = (weak.upgrade(), KEEP_DAYS.get(i as usize)) {
+                offer_cleanup(&ui, days, Config::load().cleanup_gb);
+            }
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_set_folder_limit(move |i| {
+            if let (Some(ui), Some(&gb)) = (weak.upgrade(), FOLDER_GB.get(i as usize)) {
+                offer_cleanup(&ui, Config::load().cleanup_days, gb);
+            }
+        });
+    }
+    ui.on_cleanup_confirm_yes({
+        let weak = ui.as_weak();
+        let pending_cleanup = pending_cleanup.clone();
+        move || {
+            if let Some(ui) = weak.upgrade() {
+                if let Some((days, gb)) = pending_cleanup.borrow_mut().take() {
+                    ui.set_cleanup_confirm("".into());
+                    change("cleanup_days", move |c| {
+                        c.cleanup_days = days;
+                        c.cleanup_gb = gb;
+                    });
+                }
+            }
+        }
+    });
+    ui.on_cleanup_confirm_no({
+        let weak = ui.as_weak();
+        move || {
+            *pending_cleanup.borrow_mut() = None;
+            if let Some(ui) = weak.upgrade() {
+                ui.set_cleanup_confirm("".into());
+            }
+        }
+    });
+    {
+        let weak = ui.as_weak();
+        ui.on_filename_edited(move || {
+            if let Some(ui) = weak.upgrade() {
+                sync_filename(&ui);
+            }
+        });
+    }
+    ui.on_configure_shortcuts(|| request_async("configure-shortcuts"));
+    // The key capture: validate, deduplicate and write through `change`;
+    // the error text goes back to the row, "" means taken.
+    {
+        let weak = ui.as_weak();
+        let pending_slots = pending_slots.clone();
+        ui.on_capture_key(move |row, text, ctrl, alt, shift, meta| {
+            let Some(ui) = weak.upgrade() else {
+                return "window is gone".into();
+            };
+            let combo = match combo_of(&text, ctrl, alt, shift, meta) {
+                Ok(c) => c,
+                Err(e) => return e.into(),
+            };
+            let row = row as usize;
+            let cfg = Config::load();
+            let mut existing: Vec<String> = vec![cfg.hotkey.clone()];
+            existing.extend(cfg.extra_hotkeys.iter().map(|(c, _)| c.clone()));
+            let norm = combo_of_norm(&combo);
+            let dup = existing
+                .iter()
+                .enumerate()
+                .any(|(i, c)| i != row && norm == combo_of_norm(c));
+            if dup {
+                return "Already bound to another save key".into();
+            }
+            let n_configured = cfg.extra_hotkeys.len();
+            if row == 0 {
+                change("hotkey", move |c| c.hotkey = combo);
+            } else if row <= n_configured {
+                change("extra_hotkeys", move |c| {
+                    if let Some(e) = c.extra_hotkeys.get_mut(row - 1) {
+                        e.0 = combo;
+                    }
+                });
+            } else {
+                // A pending row: take its length and give it the key.
+                let secs = pending_slots
+                    .borrow()
+                    .get(row - 1 - n_configured)
+                    .copied()
+                    .unwrap_or(15);
+                change("extra_hotkeys", move |c| {
+                    c.extra_hotkeys.push((combo, secs));
+                });
+                pending_slots.borrow_mut().remove(row - 1 - n_configured);
+                let cfg = Config::load();
+                sync_save_keys(&ui, &cfg, ipc::status().ok().as_ref(), &pending_slots);
+            }
+            "".into()
+        });
+    }
+    // Backspace during capture, or the x on an extra row: drop the key.
+    let remove_key = {
+        let pending_slots = pending_slots.clone();
+        let weak = ui.as_weak();
+        move |row: i32| {
+            let row = row as usize;
+            if row == 0 {
+                return;
+            }
+            let cfg = Config::load();
+            let n_configured = cfg.extra_hotkeys.len();
+            if row <= n_configured {
+                change("extra_hotkeys", move |c| {
+                    c.extra_hotkeys.remove(row - 1);
+                });
+            } else if row - 1 - n_configured < pending_slots.borrow().len() {
+                pending_slots.borrow_mut().remove(row - 1 - n_configured);
+            }
+            if let Some(ui) = weak.upgrade() {
+                let cfg = Config::load();
+                sync_save_keys(&ui, &cfg, ipc::status().ok().as_ref(), &pending_slots);
+            }
+        }
+    };
+    {
+        let remove_key = remove_key.clone();
+        ui.on_key_cleared(remove_key.clone());
+    }
+    {
+        let remove_key = remove_key.clone();
+        ui.on_remove_save_key(remove_key);
+    }
+    {
+        let weak = ui.as_weak();
+        let pending_slots = pending_slots.clone();
+        ui.on_add_save_key(move || {
+            pending_slots.borrow_mut().push(15);
+            if let Some(ui) = weak.upgrade() {
+                let cfg = Config::load();
+                sync_save_keys(&ui, &cfg, ipc::status().ok().as_ref(), &pending_slots);
+                ui.set_capturing(
+                    cfg.extra_hotkeys.len() as i32 + pending_slots.borrow().len() as i32,
+                );
+            }
+        });
+    }
+    ui.on_set_key_length(move |row, j| {
+        let Some(&secs) = KEY_LENGTHS.get(j as usize) else {
+            return;
+        };
+        let row = row as usize;
+        let cfg = Config::load();
+        let n_configured = cfg.extra_hotkeys.len();
+        if row > 0 && row <= n_configured {
+            change("extra_hotkeys", move |c| {
+                if let Some(e) = c.extra_hotkeys.get_mut(row - 1) {
+                    e.1 = secs;
+                }
+            });
+        } else if row > n_configured {
+            let mut pending = pending_slots.borrow_mut();
+            if let Some(e) = pending.get_mut(row - 1 - n_configured) {
+                *e = secs;
+            }
         }
     });
     {
@@ -1643,6 +2212,100 @@ pub fn library() -> Result<()> {
                 2 => change("track_other", move |c| c.track_other = on),
                 _ => {}
             }
+        });
+    }
+    ui.on_set_check_updates(|on| {
+        change("check_updates", move |c| c.check_updates = on);
+    });
+    {
+        let weak = ui.as_weak();
+        ui.on_check_update(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_busy() {
+                return;
+            }
+            ui.set_update_busy(true);
+            ui.set_update_error("".into());
+            ui.set_update_status("Checking for updates…".into());
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let res = crate::update::check();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    ui.set_update_busy(false);
+                    match res {
+                        Ok(Some(rel)) => {
+                            ui.set_update_available(rel.version.clone().into());
+                            ui.set_update_status(
+                                format!("Version v{} is available.", rel.version).into(),
+                            );
+                        }
+                        Ok(None) => {
+                            ui.set_update_available("".into());
+                            ui.set_update_status("You're up to date.".into());
+                        }
+                        Err(e) => {
+                            ui.set_update_status("".into());
+                            ui.set_update_error(format!("{e:#}").into());
+                        }
+                    }
+                });
+            });
+        });
+    }
+    {
+        let weak = ui.as_weak();
+        ui.on_install_update(move || {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.get_update_busy() {
+                return;
+            }
+            ui.set_update_busy(true);
+            ui.set_update_error("".into());
+            ui.set_update_status("Downloading update…".into());
+            let weak = weak.clone();
+            std::thread::spawn(move || {
+                let res = (|| -> Result<Option<String>> {
+                    let Some(rel) = crate::update::check()? else {
+                        return Ok(None);
+                    };
+                    let ver = rel.version.clone();
+                    let weak_progress = weak.clone();
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = weak_progress.upgrade() {
+                            ui.set_update_status(
+                                format!("Downloading and installing v{ver}…").into(),
+                            );
+                        }
+                    });
+                    let path = crate::update::apply(&rel)?;
+                    crate::update::restart(&path);
+                    Ok(Some(rel.version))
+                })();
+                let _ = slint::invoke_from_event_loop(move || {
+                    let Some(ui) = weak.upgrade() else { return };
+                    ui.set_update_busy(false);
+                    match res {
+                        Ok(Some(v)) => {
+                            ui.set_update_available("".into());
+                            ui.set_update_status(
+                                format!(
+                                    "Updated to v{v}. Reopen this window to finish switching."
+                                )
+                                .into(),
+                            );
+                        }
+                        Ok(None) => {
+                            ui.set_update_available("".into());
+                            ui.set_update_status("Already up to date.".into());
+                        }
+                        Err(e) => {
+                            ui.set_update_status("".into());
+                            ui.set_update_error(format!("{e:#}").into());
+                        }
+                    }
+                });
+            });
         });
     }
     {
@@ -2013,8 +2676,9 @@ pub fn library() -> Result<()> {
             }
         });
     }
-    // Visual-check aid: CLIP_UI_STATE=dialog|toast|popover|select|player|
-    // player-dialog opens that state once the thumbnails have had a moment.
+    // Visual-check aid: CLIP_UI_STATE=dialog|toast|settings|settings-1..3|
+    // select|player|player-dialog opens that state once the thumbnails have
+    // had a moment; settings-N opens the settings panel on tab N.
     if let Ok(state) = std::env::var("CLIP_UI_STATE") {
         let weak = ui.as_weak();
         let open_dialog = open_dialog.clone();
@@ -2030,7 +2694,13 @@ pub fn library() -> Result<()> {
                 .collect();
             let first = paths.first().cloned();
             match state.as_str() {
-                "popover" => ui.set_popover(true),
+                "settings" => ui.set_settings_open(true),
+                s if s.starts_with("settings-") => {
+                    if let Ok(tab) = s[9..].parse::<i32>() {
+                        ui.set_settings_tab(tab.clamp(0, 3));
+                        ui.set_settings_open(true);
+                    }
+                }
                 "toast" => (*show_toast)(&ui, "Moved 2 clips to Trash".into(), true),
                 "select" | "dialog" => {
                     ui.set_select_mode(true);

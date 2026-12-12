@@ -11,7 +11,7 @@ const MODIFIERS: [(&str, [KeyCode; 2]); 4] = [
     ("super", [KeyCode::KEY_LEFTMETA, KeyCode::KEY_RIGHTMETA]),
 ];
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq, Clone)]
 pub struct Hotkey {
     /// Which of `MODIFIERS` must be held.
     mods: [bool; 4],
@@ -54,24 +54,30 @@ impl Hotkey {
     }
 }
 
+pub type Bindings = Arc<std::sync::RwLock<Vec<(Hotkey, Option<u32>)>>>;
+
 /// Listens on every keyboard in /dev/input. Works on Wayland and X11 alike,
 /// and does not grab the device, so the game still sees the keypress.
-/// Needs read access to /dev/input (the `input` group). Returns the number of
+/// Needs read access to /dev/input (the `input` group). The binding list is
+/// shared, so a reload just swaps it. Returns the list and the number of
 /// keyboards being watched.
-pub fn spawn(hotkey: Hotkey, on_press: impl Fn() + Send + Sync + 'static) -> usize {
-    let hotkey = Arc::new(hotkey);
+pub fn spawn(
+    hotkeys: Vec<(Hotkey, Option<u32>)>,
+    on_press: impl Fn(Option<u32>) + Send + Sync + 'static,
+) -> (Bindings, usize) {
+    let bindings: Bindings = Arc::new(std::sync::RwLock::new(hotkeys));
     let on_press = Arc::new(on_press);
     let pressed = Arc::new(Mutex::new(HashSet::new()));
     let mut count = 0;
     for (_, mut dev) in evdev::enumerate() {
         let is_keyboard = dev
             .supported_keys()
-            .is_some_and(|k| k.contains(hotkey.key) && k.contains(KeyCode::KEY_A));
+            .is_some_and(|k| k.contains(KeyCode::KEY_A));
         if !is_keyboard {
             continue;
         }
         count += 1;
-        let (hotkey, on_press, pressed) = (hotkey.clone(), on_press.clone(), pressed.clone());
+        let (bindings, on_press, pressed) = (bindings.clone(), on_press.clone(), pressed.clone());
         std::thread::spawn(move || loop {
             let Ok(events) = dev.fetch_events() else {
                 return;
@@ -80,23 +86,33 @@ pub fn spawn(hotkey: Hotkey, on_press: impl Fn() + Send + Sync + 'static) -> usi
                 let EventSummary::Key(_, code, value) = ev.destructure() else {
                     continue;
                 };
-                let mut pressed = pressed.lock().unwrap();
-                match value {
-                    0 => {
-                        pressed.remove(&code);
+                let fire = {
+                    let mut pressed = pressed.lock().unwrap();
+                    match value {
+                        0 => {
+                            pressed.remove(&code);
+                            None
+                        }
+                        1 => {
+                            pressed.insert(code);
+                            Some((code, pressed.clone()))
+                        }
+                        _ => None,
                     }
-                    1 => {
-                        pressed.insert(code);
+                };
+                if let Some((code, pressed)) = fire {
+                    // Outside the pressed lock: the binding list can be
+                    // swapped while a key is down.
+                    for (hotkey, secs) in bindings.read().unwrap().iter() {
                         if code == hotkey.key && hotkey.matches(&pressed) {
-                            on_press();
+                            on_press(*secs);
                         }
                     }
-                    _ => {}
                 }
             }
         });
     }
-    count
+    (bindings, count)
 }
 
 #[cfg(test)]
@@ -113,6 +129,30 @@ mod tests {
         assert_eq!(hk.mods, [false, true, true, false]);
         assert!(Hotkey::parse("alt").is_err());
         assert!(Hotkey::parse("alt+nope").is_err());
+    }
+
+    #[test]
+    fn swapped_list_matches_new_keys() {
+        let bindings: Bindings = Arc::new(std::sync::RwLock::new(vec![(
+            Hotkey::parse("alt+s").unwrap(),
+            None,
+        )]));
+        let pressed = HashSet::from([KeyCode::KEY_RIGHTALT, KeyCode::KEY_S]);
+        assert!(bindings
+            .read()
+            .unwrap()
+            .iter()
+            .any(|(h, _)| h.matches(&pressed)));
+        *bindings.write().unwrap() = vec![
+            (Hotkey::parse("ctrl+alt+d").unwrap(), Some(300)),
+            (Hotkey::parse("f9").unwrap(), Some(15)),
+        ];
+        let pressed = HashSet::from([KeyCode::KEY_LEFTCTRL, KeyCode::KEY_RIGHTALT, KeyCode::KEY_D]);
+        let read = bindings.read().unwrap();
+        assert_eq!(read.len(), 2);
+        assert!(read[0].0.matches(&pressed));
+        assert!(!read[1].0.matches(&pressed));
+        assert_eq!(read[0].1, Some(300));
     }
 
     #[test]

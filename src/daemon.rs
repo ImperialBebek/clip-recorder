@@ -56,6 +56,25 @@ pub fn pretty_combo(combo: &str) -> String {
         .join("+")
 }
 
+enum Hotkeys {
+    Portal(shortcuts::Portal),
+    Evdev(hotkey::Bindings),
+}
+
+/// Primary key first (whole buffer), then the extra keys with their lengths.
+fn bindings(cfg: &Config) -> Vec<(String, Option<u32>)> {
+    let mut b = vec![(cfg.hotkey.clone(), None)];
+    b.extend(cfg.extra_hotkeys.iter().map(|(c, s)| (c.clone(), Some(*s))));
+    b
+}
+
+/// A save key for the status line: the combo (or the desktop's own trigger)
+/// and its seconds, 0 for the whole buffer.
+pub struct BoundKey {
+    pub combo: String,
+    pub secs: u32,
+}
+
 struct Daemon {
     /// Effective settings: the config file plus command-line overrides.
     cfg: Config,
@@ -85,6 +104,7 @@ struct Daemon {
     gpu: Option<String>,
     warning: String,
     hotkey_backend: &'static str,
+    hotkeys: Option<Hotkeys>,
     saving: Arc<AtomicBool>,
     /// Version of a newer release, once the daily check finds one.
     update: Option<String>,
@@ -112,6 +132,7 @@ impl Daemon {
             track_game: self.cfg.track_game,
             track_voice: self.cfg.track_voice,
             track_other: self.cfg.track_other,
+            resolution: self.cfg.resolution,
         }
     }
 
@@ -247,6 +268,12 @@ impl Daemon {
             ),
             ("video", ring.video_label(self.cfg.fps).unwrap_or_default()),
             ("fps", self.cfg.fps.to_string()),
+            (
+                "resolution",
+                self.cfg
+                    .resolution
+                    .map_or("native".into(), |h| h.to_string()),
+            ),
             ("kbps", self.status_kbps().to_string()),
             ("quality", self.cfg.quality.name().into()),
             (
@@ -269,6 +296,14 @@ impl Daemon {
             ("output_abs", self.cfg.output.display().to_string()),
             ("hotkey", pretty_combo(&self.cfg.hotkey)),
             ("hotkey_backend", self.hotkey_backend.into()),
+            (
+                "hotkeys",
+                self.bound_keys()
+                    .iter()
+                    .map(|k| format!("{}:{}", k.combo, k.secs))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            ),
             ("game", self.game.clone().unwrap_or_default()),
             (
                 "capture",
@@ -333,15 +368,33 @@ impl Daemon {
             || new.mic_device != self.cfg.mic_device
             || new.track_game != self.cfg.track_game
             || new.track_voice != self.cfg.track_voice
-            || new.track_other != self.cfg.track_other;
+            || new.track_other != self.cfg.track_other
+            || new.resolution != self.cfg.resolution;
         if new.duration != self.cfg.duration {
             self.ring.lock().unwrap().set_window(secs(new.duration));
         }
-        if new.hotkey != self.cfg.hotkey {
-            eprintln!("hotkey change takes effect after a restart");
-            new.hotkey = self.cfg.hotkey.clone();
-        }
+        let rebind = new.hotkey != self.cfg.hotkey || new.extra_hotkeys != self.cfg.extra_hotkeys;
         let _ = std::fs::create_dir_all(&new.output);
+        if rebind {
+            match &self.hotkeys {
+                Some(Hotkeys::Portal(p)) => p.rebind(bindings(&new)),
+                Some(Hotkeys::Evdev(list)) => {
+                    let parsed: Vec<(hotkey::Hotkey, Option<u32>)> = bindings(&new)
+                        .iter()
+                        .filter_map(|(c, s)| hotkey::Hotkey::parse(c).ok().map(|h| (h, *s)))
+                        .collect();
+                    if parsed.is_empty() {
+                        eprintln!("hotkey: no valid key configured");
+                    } else {
+                        *list.write().unwrap() = parsed;
+                    }
+                }
+                None => {}
+            }
+        }
+        if new.cleanup_days != self.cfg.cleanup_days || new.cleanup_gb != self.cfg.cleanup_gb {
+            cleanup(&new.output, new.cleanup_days, new.cleanup_gb, &new.filename);
+        }
         self.cfg = new;
         self.auto_pause = self.auto_pause && self.cfg.pause_without_game;
         if restart {
@@ -350,7 +403,7 @@ impl Daemon {
         self.sync_running()
     }
 
-    fn save(&self, reply: Option<ipc::Reply>) {
+    fn save(&self, reply: Option<ipc::Reply>, secs: Option<u32>) {
         if self.source.is_none() {
             let (heading, detail, err) = if self.kwin.is_some() {
                 (
@@ -378,14 +431,25 @@ impl Daemon {
             return;
         }
         let ring = self.ring.lock().unwrap();
-        let snap = ring.snapshot();
+        let buffered = ring.buffered();
+        let snap = ring.snapshot_last(secs.map(|s| gst::ClockTime::from_seconds(s.into())));
         let video = ring.video_label(self.cfg.fps).unwrap_or_default();
         drop(ring);
-        let path = clips::new_path(&self.cfg.output, self.game.as_deref());
+        let path = clips::new_path(&self.cfg.output, self.game.as_deref(), &self.cfg.filename);
         let (toast, sound, ui) = (self.cfg.toast, self.cfg.sound, self.flags.ui);
         let dir = config::tilde(&self.cfg.output);
-        let window = self.cfg.duration;
+        // The toast and the log say what will actually be in the clip.
+        let window = secs
+            .map(|s| s.min(buffered.seconds() as u32))
+            .unwrap_or(self.cfg.duration)
+            .max(1);
         let saving = self.saving.clone();
+        let (out_dir, cleanup_days, cleanup_gb, filename) = (
+            self.cfg.output.clone(),
+            self.cfg.cleanup_days,
+            self.cfg.cleanup_gb,
+            self.cfg.filename.clone(),
+        );
         tokio::task::spawn_blocking(move || {
             let mut osd = (ui && toast).then(Osd::open).flatten();
             if let Some(o) = &mut osd {
@@ -419,11 +483,73 @@ impl Daemon {
                     Err(format!("{e:#}"))
                 }
             };
+            if msg.is_ok() && (cleanup_days > 0 || cleanup_gb > 0) {
+                cleanup(&out_dir, cleanup_days, cleanup_gb, &filename);
+            }
             if let Some(r) = reply {
                 let _ = r.send(msg);
             }
         });
     }
+
+    /// The save keys as bound, for the status line: the portal's actual
+    /// triggers, or the configured combos for evdev.
+    fn bound_keys(&self) -> Vec<BoundKey> {
+        let all = bindings(&self.cfg);
+        match &self.hotkeys {
+            Some(Hotkeys::Portal(p)) => {
+                let triggers = p.triggers.lock().unwrap();
+                all.iter()
+                    .enumerate()
+                    .map(|(i, (combo, secs))| {
+                        let id = shortcuts::shortcut_id(i);
+                        let actual = triggers
+                            .iter()
+                            .find(|(t, _)| *t == id)
+                            .map(|(_, t)| t.clone())
+                            .filter(|t| !t.is_empty())
+                            .unwrap_or_else(|| combo.clone());
+                        BoundKey {
+                            combo: actual,
+                            secs: secs.unwrap_or(0),
+                        }
+                    })
+                    .collect()
+            }
+            _ => all
+                .iter()
+                .map(|(combo, secs)| BoundKey {
+                    combo: combo.clone(),
+                    secs: secs.unwrap_or(0),
+                })
+                .collect(),
+        }
+    }
+}
+
+/// Moves the clips the cleanup plan picks to the Trash, logging each one.
+/// Runs off the select loop — `clips::list` parses every MP4 — and skips
+/// overlapping invocations: the next scheduled run picks up whatever a
+/// skipped one would have caught.
+fn cleanup(dir: &std::path::Path, days: u32, gb: u32, template: &str) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    if days == 0 && gb == 0 {
+        return;
+    }
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (dir, template) = (dir.to_path_buf(), template.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let clips = clips::list(&dir, &template);
+        let favourites = clips::load_favorites(&dir);
+        let plan = clips::cleanup_plan(&clips, days, gb, &favourites, std::time::SystemTime::now());
+        for p in clips::trash(&dir, &plan) {
+            eprintln!("cleanup: trashed {}", p.display());
+        }
+        BUSY.store(false, Ordering::SeqCst);
+    });
 }
 
 fn save_error_reason(e: &anyhow::Error) -> String {
@@ -630,35 +756,47 @@ fn open_path(p: &std::path::Path) {
     }
 }
 
-async fn install_hotkey(combo: &str, tx: &mpsc::UnboundedSender<ipc::Request>) -> &'static str {
+async fn install_hotkey(
+    cfg: &Config,
+    tx: &mpsc::UnboundedSender<ipc::Request>,
+) -> (&'static str, Option<Hotkeys>) {
     let save = |tx: mpsc::UnboundedSender<ipc::Request>| {
-        move || {
-            let _ = tx.send(ipc::Request {
-                cmd: "save".into(),
-                reply: None,
-            });
+        move |secs: Option<u32>| {
+            let cmd = match secs {
+                Some(s) => format!("save {s}"),
+                None => "save".into(),
+            };
+            let _ = tx.send(ipc::Request { cmd, reply: None });
         }
     };
-    match shortcuts::spawn(combo, save(tx.clone())).await {
-        Ok(()) => return "portal",
+    let list = bindings(cfg);
+    match shortcuts::spawn(&list, save(tx.clone())).await {
+        Ok(p) => return ("portal", Some(Hotkeys::Portal(p))),
         Err(e) => eprintln!("hotkey: GlobalShortcuts portal unavailable ({e}), trying /dev/input"),
     }
-    let parsed = match hotkey::Hotkey::parse(combo) {
-        Ok(h) => h,
-        Err(e) => {
-            eprintln!("hotkey: {e}");
-            return "none";
-        }
-    };
-    if hotkey::spawn(parsed, save(tx.clone())) > 0 {
-        return "evdev";
+    let parsed: Vec<(hotkey::Hotkey, Option<u32>)> = list
+        .iter()
+        .filter_map(|(c, s)| match hotkey::Hotkey::parse(c) {
+            Ok(h) => Some((h, *s)),
+            Err(e) => {
+                eprintln!("hotkey: {e}");
+                None
+            }
+        })
+        .collect();
+    if parsed.is_empty() {
+        return ("none", None);
+    }
+    let (list, count) = hotkey::spawn(parsed, save(tx.clone()));
+    if count > 0 {
+        return ("evdev", Some(Hotkeys::Evdev(list)));
     }
     eprintln!(
         "hotkey: no readable keyboard in /dev/input; add yourself to the `input` group \
          (sudo usermod -aG input $USER, then log in again) or bind `clip-recorder save` \
          to a shortcut in your desktop"
     );
-    "none"
+    ("none", None)
 }
 
 pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
@@ -719,6 +857,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
         gpu: sysinfo::gpu_name(),
         warning: String::new(),
         hotkey_backend: "none",
+        hotkeys: None,
         saving: Arc::new(AtomicBool::new(false)),
         update: None,
         disk: Config::load(),
@@ -726,9 +865,17 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
         flags,
     };
     d.start()?;
+    cleanup(
+        &d.cfg.output,
+        d.cfg.cleanup_days,
+        d.cfg.cleanup_gb,
+        &d.cfg.filename.clone(),
+    );
 
     if d.flags.hotkey {
-        d.hotkey_backend = install_hotkey(&d.cfg.hotkey.clone(), &tx).await;
+        let (backend, hotkeys) = install_hotkey(&d.cfg.clone(), &tx).await;
+        d.hotkey_backend = backend;
+        d.hotkeys = hotkeys;
     }
     eprintln!(
         "press {} (or run `clip-recorder save`) to save the last {} s to {}",
@@ -785,6 +932,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
     let mut usr1 = signal(SignalKind::user_defined1())?;
     let mut term = signal(SignalKind::terminate())?;
     let mut tick = tokio::time::interval(Duration::from_secs(3));
+    let mut hour = tokio::time::interval(Duration::from_secs(3600));
 
     let outcome: Result<()> = loop {
         tokio::select! {
@@ -796,8 +944,34 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
                     }
                 };
                 match cmd.as_str() {
-                    "save" if d.paused() => answer(reply, Err("buffer is paused".into())),
-                    "save" => d.save(reply),
+                    c if c == "save" || c.starts_with("save ") => {
+                        if d.paused() {
+                            answer(reply, Err("buffer is paused".into()));
+                        } else {
+                            match c.split_whitespace().nth(1).map(|s| (s, s.parse::<u32>())) {
+                                Some((s, Err(_))) | Some((s, Ok(0))) => {
+                                    answer(reply, Err(format!("'{s}' is not a save length")))
+                                }
+                                Some((_, Ok(n))) => d.save(reply, Some(n.clamp(15, 300))),
+                                None => d.save(reply, None),
+                            }
+                        }
+                    }
+                    "configure-shortcuts" => {
+                        let r = match &d.hotkeys {
+                            Some(Hotkeys::Portal(p)) => {
+                                let p = p.clone();
+                                tokio::spawn(async move {
+                                    if let Err(e) = p.configure().await {
+                                        eprintln!("configure-shortcuts: {e}");
+                                    }
+                                });
+                                Ok(String::new())
+                            }
+                            _ => Err("the desktop shortcut settings are only available with the portal hotkey".into()),
+                        };
+                        answer(reply, r);
+                    }
                     "status" => answer(reply, Ok(d.status())),
                     "pause" | "resume" | "toggle-pause" => {
                         d.manual_pause = match cmd.as_str() {
@@ -906,7 +1080,7 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
                 }
                 sync_tray(&tray, &d).await;
             }
-            _ = usr1.recv() => if !d.paused() { d.save(None) },
+            _ = usr1.recv() => if !d.paused() { d.save(None, None) },
             Some(v) = update_rx.recv() => {
                 if d.update.as_deref() != Some(v.as_str()) {
                     notify("Update available", &format!("Clip Recorder v{v} is out. Update from the tray menu or run `clip-recorder update`."));
@@ -1003,6 +1177,9 @@ pub async fn run(cfg: Config, flags: Flags) -> Result<()> {
                     }
                 }
             } }
+            _ = hour.tick() => {
+                cleanup(&d.cfg.output.clone(), d.cfg.cleanup_days, d.cfg.cleanup_gb, &d.cfg.filename.clone());
+            }
             _ = tokio::signal::ctrl_c() => break Ok(()),
             _ = term.recv() => break Ok(()),
         }

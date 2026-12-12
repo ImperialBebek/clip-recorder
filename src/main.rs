@@ -30,7 +30,8 @@ clip-recorder: keeps the last few seconds of your screen in RAM, saves them on a
 
 USAGE:
     clip-recorder [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
-    clip-recorder save              save a clip from the running recorder
+    clip-recorder save [--last <SECS>]  save a clip from the running recorder
+                                    (--last saves only the last SECS, 15-300)
     clip-recorder pause|resume      pause or resume the buffer (pausing frees its RAM)
     clip-recorder reselect          choose the screen to record again
     clip-recorder status            print the recorder's state
@@ -87,7 +88,19 @@ fn parse_args() -> Result<Cmd> {
                 let cmd = cmd.string()?;
                 match cmd.as_str() {
                     "run" => {}
-                    "save" => return Ok(Cmd::Client("save")),
+                    "save" => {
+                        let mut cmd = "save".to_owned();
+                        while let Some(a) = parser.next()? {
+                            match a {
+                                Long("last") => {
+                                    let secs: u32 = parser.value()?.parse()?;
+                                    cmd = format!("save {secs}");
+                                }
+                                _ => return Err(a.unexpected().into()),
+                            }
+                        }
+                        return Ok(Cmd::Client(Box::leak(cmd.into_boxed_str())));
+                    }
                     "pause" => return Ok(Cmd::Client("pause")),
                     "resume" => return Ok(Cmd::Client("resume")),
                     "status" => return Ok(Cmd::Client("status")),

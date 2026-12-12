@@ -139,13 +139,14 @@ export component Toggle inherits Rectangle {
 // Icons are drawn as outlines on a 16x16 grid.
 export component Icon inherits Path {
     in property <string> name;
+    in property <bool> solid;
     width: 16px;
     height: 16px;
     viewbox-width: 16;
     viewbox-height: 16;
     stroke: Theme.text;
     stroke-width: 1.4px;
-    fill: transparent;
+    fill: solid ? self.stroke : transparent;
     commands: name == "record" ? "M 8 1.5 A 6.5 6.5 0 1 1 7.99 1.5 Z M 8 5 A 3 3 0 1 1 7.99 5 Z"
         : name == "pause" ? "M 5 3 L 5 13 M 11 3 L 11 13"
         : name == "clip" ? "M 2 3.5 L 14 3.5 L 14 12.5 L 2 12.5 Z M 6.5 6 L 10 8 L 6.5 10 Z"
@@ -157,6 +158,8 @@ export component Icon inherits Path {
         : name == "chevron" ? "M 4.5 6.5 L 8 10 L 11.5 6.5"
         : name == "sidebar" ? "M 2 2.5 L 14 2.5 L 14 13.5 L 2 13.5 Z M 6.5 2.5 L 6.5 13.5"
         : name == "close" ? "M 4.5 4.5 L 11.5 11.5 M 11.5 4.5 L 4.5 11.5"
+        : name == "star" ? "M 8 1.8 L 9.9 5.7 L 14.2 6.2 L 11 9.1 L 11.9 13.4 L 8 11.2 L 4.1 13.4 L 5 9.1 L 1.8 6.2 L 6.1 5.7 Z"
+        : name == "search" ? "M 7 1.8 A 5.2 5.2 0 1 1 6.99 1.8 Z M 11 11 L 14.5 14.5"
         : name == "back" ? "M 10 3.5 L 4.5 8 L 10 12.5"
         : name == "play" ? "M 5 3.5 L 12.5 8 L 5 12.5 Z"
         : name == "prev" ? "M 11.5 4 L 6 8 L 11.5 12 M 4.5 4 L 4.5 12"
@@ -168,7 +171,9 @@ export component Icon inherits Path {
         : name == "trash" ? "M 2.5 4.5 L 13.5 4.5 M 6 4.5 L 6 2.5 L 10 2.5 L 10 4.5 M 4 4.5 L 5 13.5 L 11 13.5 L 12 4.5 M 6.5 7 L 6.8 11 M 9.5 7 L 9.2 11"
         : name == "grid" || name == "apps" ? "M 2 2.5 L 7 2.5 L 7 7.5 L 2 7.5 Z M 9 2.5 L 14 2.5 L 14 7.5 L 9 7.5 Z M 2 9.5 L 7 9.5 L 7 14.5 L 2 14.5 Z M 9 9.5 L 14 9.5 L 14 14.5 L 9 14.5 Z"
         : name == "gamepad" ? "M 5 5 L 11 5 A 3.5 3.5 0 0 1 14 9.5 L 13.6 11.5 A 1.6 1.6 0 0 1 10.9 12.3 L 9.8 11 L 6.2 11 L 5.1 12.3 A 1.6 1.6 0 0 1 2.4 11.5 L 2 9.5 A 3.5 3.5 0 0 1 5 5 Z M 5.5 7 L 5.5 9 M 4.5 8 L 6.5 8"
+        : name == "keyboard" ? "M 1.5 4 L 14.5 4 L 14.5 12 L 1.5 12 Z M 4 6.5 L 4.5 6.5 M 6.5 6.5 L 7 6.5 M 9 6.5 L 9.5 6.5 M 11.5 6.5 L 12 6.5 M 5 9.5 L 11 9.5"
         : name == "headset" ? "M 2.5 10 L 2.5 8 A 5.5 5.5 0 0 1 13.5 8 L 13.5 10 M 2.5 9.5 L 5 9.5 L 5 13.5 L 3.5 13.5 A 1 1 0 0 1 2.5 12.5 Z M 13.5 9.5 L 11 9.5 L 11 13.5 L 12.5 13.5 A 1 1 0 0 0 13.5 12.5 Z"
+        : name == "update" ? "M 8 2.5 L 8 10.5 M 4.5 7 L 8 10.5 L 11.5 7 M 2.5 13.5 L 13.5 13.5"
         : "";
 }
 

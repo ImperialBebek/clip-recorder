@@ -1,5 +1,5 @@
 import { Theme } from "theme.slint";
-import { Keys, LivePill, Icon, RecordMark, IconBadge } from "widgets.slint";
+import { Keys, LivePill, Icon, RecordMark, IconBadge, Toggle } from "widgets.slint";
 
 export struct ClipCard {
     title: string,
@@ -13,9 +13,22 @@ export struct ClipCard {
     icon: image,
     initial: string,
     size: string,
+    favorite: bool,
+    // Sort keys (the display strings are already formatted).
+    mb: float,
+    secs: float,
     // Index in the previously shown list, -1 if it just appeared; the grid
     // glides each card from there when the list changes.
     prev: int,
+}
+
+export struct SaveKey {
+    // Pretty-printed combo as configured, "" for a slot not yet captured.
+    combo: string,
+    // The desktop's actual trigger when it kept its own binding, else "".
+    actual: string,
+    // 0 for the whole buffer (the primary key).
+    secs: int,
 }
 
 export struct GameChip {
@@ -160,7 +173,7 @@ component Choices inherits VerticalLayout {
     }
 }
 
-// One app-audio source in the settings popover: icon over label, red when on.
+// One app-audio source in the settings panel: icon over label, red when on.
 component SourceTile inherits Rectangle {
     in property <ToggleRow> item;
     in property <string> icon-name;
@@ -430,6 +443,44 @@ component UndoToast inherits Rectangle {
     }
 }
 
+// The header search field; focus can be steered from outside for Ctrl+F/Esc.
+component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited();
+    public function focus-input() {
+        input.focus();
+    }
+    width: 140px;
+    height: 28px;
+    border-radius: 6px;
+    background: Theme.sidebar;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.text : Theme.divider;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 6px;
+        spacing: 6px;
+        Icon { name: "search"; width: 12px; height: 12px; y: (parent.height - self.height) / 2; stroke: Theme.muted; }
+        input := TextInput {
+            horizontal-stretch: 1;
+            vertical-alignment: center;
+            text <=> root.text;
+            font-family: Theme.body-font;
+            font-size: 12px;
+            color: Theme.text;
+            edited => { root.edited(); }
+        }
+        if root.text == "" && !input.has-focus: Text {
+            text: "Search";
+            font-family: Theme.body-font;
+            font-size: 12px;
+            color: Theme.faint;
+            vertical-alignment: center;
+        }
+    }
+}
+
 component TextButton inherits Rectangle {
     in property <string> label;
     in property <bool> danger;
@@ -488,6 +539,7 @@ component Card inherits Rectangle {
     // Checkbox visible: select mode, or Ctrl/Shift held as a hint.
     in property <bool> show-check;
     in property <bool> hovered;
+    callback toggle-favorite(string);
     property <length> thumb-height: self.width * 9 / 16;
     height: thumb-height + 34px;
     Rectangle {
@@ -547,9 +599,30 @@ component Card inherits Rectangle {
             background: #0e0f11d0;
             len := Text { text: item.length; font-family: Theme.mono-font; font-size: 11px; font-weight: 500; color: Theme.text; }
         }
+        // Favourite star: visible while hovered or once set.
+        Rectangle {
+            x: parent.width - self.width - 6px;
+            y: 6px;
+            width: 24px;
+            height: 24px;
+            border-radius: 12px;
+            background: #0e0f11b0;
+            opacity: item.favorite || hovered ? 1 : 0;
+            animate opacity { duration: 120ms; easing: ease-out; }
+            Icon {
+                name: "star";
+                solid: item.favorite;
+                stroke: item.favorite ? Theme.amber : Theme.text;
+                x: 5px;
+                y: 5px;
+                width: 14px;
+                height: 14px;
+            }
+            TouchArea { mouse-cursor: pointer; clicked => { root.toggle-favorite(item.path); } }
+        }
         if item.exported: Rectangle { // a trim export of another clip
             x: parent.width - self.width - 8px;
-            y: 8px;
+            y: 34px;
             width: trim.preferred-width + 12px;
             height: 20px;
             border-radius: 4px;
@@ -586,9 +659,59 @@ export component Library inherits Window {
     in property <int> total-count;
     in property <[GameChip]> games;
     in-out property <string> game-filter;
-    in-out property <bool> exported-only;
+    // 0 All, 1 Favourites, 2 Exported.
+    in-out property <int> filter-mode;
     callback set-game-filter(string);
-    callback toggle-exported();
+    callback set-filter-mode(int);
+    // Header search: case-insensitive over title and file name.
+    in-out property <string> search;
+    // Incremented on Ctrl+F; the header focuses the search field on change.
+    in-out property <int> search-focus-req;
+    callback search-edited();
+    in property <int> sort: 0;
+    callback set-sort(int);
+    callback toggle-favorite(string);
+    in property <bool> player-favorite;
+    callback toggle-player-favorite();
+    // The settings panel's save keys; row 0 is the primary key.
+    in property <[SaveKey]> save-keys;
+    in-out property <int> capturing: -1;
+    in-out property <string> capture-error;
+    // "" when the key was taken, an error text otherwise.
+    callback capture-key(int, string, bool, bool, bool, bool) -> string;
+    callback key-cleared(int);
+    callback add-save-key();
+    callback remove-save-key(int);
+    callback set-key-length(int, int);
+    callback configure-shortcuts();
+    in property <int> fps-sel: -1;
+    callback set-fps(int);
+    in property <int> resolution: 0;
+    callback set-resolution(int);
+    in property <int> keep-clips: 0;
+    callback set-keep-clips(int);
+    in property <int> folder-limit: 0;
+    callback set-folder-limit(int);
+    in property <string> cleanup-note;
+    // Non-empty shows the inline confirm: the pending cleanup setting would
+    // trash this many clips right away.
+    in property <string> cleanup-confirm: "";
+    callback cleanup-confirm-yes();
+    callback cleanup-confirm-no();
+    in-out property <string> filename;
+    in property <string> filename-preview;
+    in property <string> filename-error;
+    callback filename-edited();
+    // Self-updater state in the Updates settings tab and header pill.
+    in property <string> app-version;
+    in property <string> update-available;
+    in property <string> update-status;
+    in property <string> update-error;
+    in property <bool> update-busy;
+    in-out property <bool> check-updates: true;
+    callback check-update();
+    callback install-update();
+    callback set-check-updates(bool);
     in property <bool> live;
     in property <string> state-label: "Stopped";
     // The live game's icon/initial in the status pill, when it is known.
@@ -603,6 +726,8 @@ export component Library inherits Window {
     in property <string> usage-text;
     in property <[string]> hotkey: ["Alt", "S"];
     in property <int> seconds: 60;
+    // "30 s" / "2 min": the buffer length for prose text.
+    in property <string> window-label: "1 min";
     in property <int> quality: 1;
     in property <int> duration: 1;
     in property <string> quality-note;
@@ -619,7 +744,7 @@ export component Library inherits Window {
     callback load-mics();
     in property <[ToggleRow]> app-tracks;
     callback toggle-app-track(int);
-    in-out property <bool> popover;
+    in-out property <bool> settings-open;
     in-out property <bool> select-mode;
     // Ctrl or Shift is down: show the selection circles as a hint.
     in-out property <bool> mod-held;
@@ -709,9 +834,17 @@ export component Library inherits Window {
     animate dlg-t { duration: dialog-open ? 200ms : 140ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
     property <float> toast-t: toast-visible ? 1 : 0;
     animate toast-t { duration: toast-visible ? 220ms : 150ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-    property <float> pop-t: popover ? 1 : 0;
-    animate pop-t { duration: popover ? 180ms : 120ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
-    changed popover => { if popover { root.load-mics(); } }
+    property <float> settings-t: settings-open ? 1 : 0;
+    animate settings-t { duration: settings-open ? 220ms : 160ms; easing: cubic-bezier(0.23, 1, 0.32, 1); }
+    changed settings-open => {
+        // Destroying cap-focus mid-capture would leave nothing focused.
+        if settings-open { root.load-mics(); } else { root.capturing = -1; fs.focus(); }
+    }
+    // The open settings tab; session-only, not persisted.
+    in-out property <int> settings-tab: 0;
+    // Right-anchored panel width; the SourceTiles derive their thirds from it.
+    property <length> settings-panel-w: min(560px, root.width - 48px);
+    changed settings-tab => { root.capturing = -1; fs.focus(); }
     in-out property <bool> sidebar-open: true;
     // Flipped by Rust whenever the visible list changes. `grid-t` heads for
     // the new phase, so `grid-u` runs 0 -> 1 without having to reset first.
@@ -747,6 +880,10 @@ export component Library inherits Window {
                 root.undo-trash();
                 return accept;
             }
+            if !root.player-open && root.total-count > 0 && e.modifiers.control && (e.text == "f" || e.text == "F") && !root.settings-open {
+                root.search-focus-req = root.search-focus-req + 1;
+                return accept;
+            }
             if root.player-open {
                 if e.text == Key.Escape {
                     if root.fullscreen { root.toggle-fullscreen(); }
@@ -771,20 +908,20 @@ export component Library inherits Window {
                 return accept;
             }
             if e.text == Key.Escape {
-                if select-mode { root.toggle-select-mode(); } else if popover { popover = false; } else { root.close-window(); }
+                if select-mode { root.toggle-select-mode(); } else if settings-open { settings-open = false; } else { root.close-window(); }
                 return accept;
             }
             if total-count > 0 && e.modifiers.control && (e.text == "b" || e.text == "B") && !e.repeat {
                 root.sidebar-open = !root.sidebar-open;
                 return accept;
             }
-            if clips.length > 0 && e.modifiers.control && (e.text == "a" || e.text == "A") && !popover {
+            if clips.length > 0 && e.modifiers.control && (e.text == "a" || e.text == "A") && !settings-open {
                 root.select-all(false);
                 return accept;
             }
             // Auto-repeat of a held key is swallowed: one deliberate press
             // trashes, Shift lands on the permanent-delete dialog.
-            if select-mode && !popover && (e.text == Key.Delete || e.text == Key.Backspace) {
+            if select-mode && !settings-open && (e.text == Key.Delete || e.text == Key.Backspace) {
                 if !e.repeat && selected-count > 0 {
                     root.ask-delete-selected();
                 }
@@ -819,6 +956,38 @@ export component Library inherits Window {
                         y: (parent.height - self.height) / 2;
                     }
                     Text { text: root.player-open ? root.player-title : "Clips"; font-family: Theme.body-font; font-size: 16px; font-weight: 600; color: Theme.text; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                    if !root.player-open && root.update-available != "": Rectangle {
+                        y: (parent.height - self.height) / 2;
+                        height: 24px;
+                        width: upd-row.preferred-width + 18px;
+                        border-radius: 12px;
+                        background: upd-ta.has-hover ? #4d3a18 : Theme.amber-dim;
+                        border-width: 1px;
+                        border-color: Theme.amber.with-alpha(0.35);
+                        animate background { duration: 120ms; }
+                        upd-row := HorizontalLayout {
+                            padding-left: 9px;
+                            padding-right: 9px;
+                            spacing: 5px;
+                            alignment: center;
+                            Icon { name: "update"; width: 12px; height: 12px; stroke: Theme.amber; y: (parent.height - self.height) / 2; }
+                            Text {
+                                text: root.update-busy ? "Updating…" : "Update v" + root.update-available;
+                                vertical-alignment: center;
+                                font-family: Theme.body-font;
+                                font-size: 11px;
+                                font-weight: 600;
+                                color: Theme.amber;
+                            }
+                        }
+                        upd-ta := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.settings-tab = 4;
+                                root.settings-open = true;
+                            }
+                        }
+                    }
                     LivePill {
                         y: (parent.height - self.height) / 2;
                         live: root.live;
@@ -828,7 +997,7 @@ export component Library inherits Window {
                         TouchArea { mouse-cursor: root.live ? default : pointer; clicked => { if !root.live { root.start-recorder(); } } }
                     }
                     if !root.player-open && clips.length > 0: IconButton { y: (parent.height - self.height) / 2; icon: "check"; active: root.select-mode; clicked => { root.toggle-select-mode(); } }
-                    if !root.player-open: IconButton { y: (parent.height - self.height) / 2; icon: "sliders"; active: root.popover; clicked => { root.popover = !root.popover; } }
+                    if !root.player-open: IconButton { y: (parent.height - self.height) / 2; icon: "sliders"; active: root.settings-open; clicked => { root.settings-open = !root.settings-open; } }
                     Rectangle { width: 1px; height: 20px; y: (parent.height - 20px) / 2; background: Theme.border; }
                     IconButton { y: (parent.height - self.height) / 2; icon: "close"; round: true; clicked => { root.close-window(); } }
                 }
@@ -917,7 +1086,7 @@ export component Library inherits Window {
                             HorizontalLayout { alignment: center; Keys { keys: root.hotkey; } }
                             Text { text: "No clips yet"; horizontal-alignment: center; font-family: Theme.display-font; font-size: 30px; font-weight: 500; color: Theme.text; }
                             Text {
-                                text: "Already recording in the background. Play something,\nthen press \{root.hotkey[0]}+\{root.hotkey[1]} to keep the last \{root.seconds} seconds.";
+                                text: "Already recording in the background. Play something,\nthen press \{root.hotkey[0]}+\{root.hotkey[1]} to keep the last \{root.window-label}.";
                                 horizontal-alignment: center;
                                 font-family: Theme.body-font;
                                 font-size: 13px;
@@ -934,11 +1103,44 @@ export component Library inherits Window {
                         Text { text: root.header-title; font-family: Theme.body-font; font-size: 15px; font-weight: 600; color: Theme.text; vertical-alignment: center; }
                         Text { text: root.header-count; font-family: Theme.mono-font; font-size: 11px; color: Theme.muted; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
+                        FocusScope {
+                            width: search-box.width;
+                            height: search-box.height;
+                            y: (parent.height - self.height) / 2;
+                            property <int> freq: root.search-focus-req;
+                            changed freq => {
+                                if self.freq > 0 {
+                                    search-box.focus-input();
+                                }
+                            }
+                            key-pressed(e) => {
+                                if search-box.has-focus {
+                                    if e.text == Key.Escape {
+                                        root.search = "";
+                                        root.search-edited();
+                                        fs.focus();
+                                    }
+                                    return accept;
+                                }
+                                reject
+                            }
+                            search-box := SearchBox {
+                                text <=> root.search;
+                                edited => { root.search-edited(); }
+                            }
+                        }
                         Segmented {
                             y: (parent.height - self.height) / 2;
-                            options: ["All", "Exported"];
-                            selected: root.exported-only ? 1 : 0;
-                            picked(i) => { if (i == 1) != root.exported-only { root.toggle-exported(); } }
+                            mono: true;
+                            options: ["Newest", "Oldest", "Largest", "Longest"];
+                            selected: root.sort;
+                            picked(i) => { root.set-sort(i); }
+                        }
+                        Segmented {
+                            y: (parent.height - self.height) / 2;
+                            options: ["All", "Favourites", "Exported"];
+                            selected: root.filter-mode;
+                            picked(i) => { root.set-filter-mode(i); }
                         }
                     }
                     if total-count > 0 && clips.length == 0: Rectangle {
@@ -960,7 +1162,9 @@ export component Library inherits Window {
                                     label: "Show all";
                                     clicked => {
                                         root.set-game-filter("");
-                                        if root.exported-only { root.toggle-exported(); }
+                                        root.set-filter-mode(0);
+                                        root.search = "";
+                                        root.search-edited();
                                     }
                                 }
                             }
@@ -999,6 +1203,7 @@ export component Library inherits Window {
                         opacity: moved ? 1 : root.grid-u;
                         width: anim-width;
                         item: c;
+                        toggle-favorite(p) => { root.toggle-favorite(p); }
                         show-check: root.select-mode || (root.mod-held && fs.has-focus);
                         hovered: i == parent.hover-index;
                     }
@@ -1132,6 +1337,7 @@ export component Library inherits Window {
                             value: root.volume;
                             changed(v) => { root.set-volume(v); }
                         }
+                        IconButton { y: (parent.height - self.height) / 2; icon: "star"; active: root.player-favorite; clicked => { root.toggle-player-favorite(); } }
                         IconButton { y: (parent.height - self.height) / 2; icon: "external"; clicked => { root.open-external(); } }
                         IconButton { y: (parent.height - self.height) / 2; icon: "folder"; clicked => { root.show-folder(); } }
                         IconButton { y: (parent.height - self.height) / 2; icon: "trash"; clicked => { root.ask-delete-current(); } }
@@ -1424,85 +1630,379 @@ export component Library inherits Window {
             }
         }
 
-        if popover: TouchArea { clicked => { root.popover = false; } }
-        if root.pop-t > 0: poprect := Rectangle {
-            x: parent.width - self.width - 52px;
-            y: 48px - (1 - root.pop-t) * 6px;
-            opacity: root.pop-t;
-            width: 300px;
-            height: min(pop.preferred-height, root.height - 64px);
+        // Scrim below the header while the settings panel is open.
+        if root.settings-t > 0: Rectangle {
+            y: 53px;
+            width: 100%;
+            height: root.height - 53px;
+            background: #00000066;
+            opacity: root.settings-t;
+            TouchArea { clicked => { root.settings-open = false; } }
+        }
+        // Settings side panel: tab rail on the left, rows on the right.
+        if root.settings-t > 0: Rectangle {
+            x: root.width - self.width + (1 - root.settings-t) * 24px;
+            y: 53px;
+            width: root.settings-panel-w;
+            height: root.height - 53px;
+            opacity: root.settings-t;
             background: Theme.card;
-            border-radius: 12px;
-            border-width: 1px;
-            border-color: Theme.border;
             drop-shadow-blur: 24px;
             drop-shadow-color: #00000080;
             TouchArea { }
-            // Scrolls the settings when the window is too short to fit them.
-            Flickable {
-                width: 100%;
-                height: min(pop.preferred-height, root.height - 64px);
-                content-height: pop.preferred-height;
-                pop := VerticalLayout {
-                padding: 16px;
-                spacing: 16px;
-                SettingRow {
-                    title: "Quality";
-                    note: root.quality-note;
-                    Segmented { fill: true; options: ["Light", "High", "Max"]; selected: root.quality; picked(i) => { root.set-quality(i); } }
-                }
-                if root.encoder-row: SettingRow {
-                    title: "Encoder";
-                    note: root.encoder-note;
-                    if root.av1: Segmented { fill: true; options: ["AV1", "H.264"]; selected: root.codec; picked(i) => { root.set-codec(i); } }
-                    Text {
-                        text: root.codec-hint;
-                        wrap: word-wrap;
-                        font-family: Theme.body-font;
-                        font-size: 11px;
-                        color: Theme.faint;
-                    }
-                }
-                SettingRow {
-                    title: "Duration";
-                    note: root.duration-note;
-                    Segmented { fill: true; mono: true; options: ["30 s", "60 s", "120 s"]; selected: root.duration; picked(i) => { root.set-duration(i); } }
-                }
-                SettingRow {
-                    title: "App audio";
-                    note: "own track each";
-                    tiles := HorizontalLayout {
-                        spacing: 6px;
-                        height: 60px;
-                        // Equal thirds of the popover's inner width (its
-                        // literal width minus padding and the two gaps); a
-                        // `tiles.width` read would loop through the layout.
-                        for r[i] in root.app-tracks: SourceTile {
-                            width: (poprect.width - 32px - 12px) / 3;
-                            item: r;
-                            icon-name: i == 0 ? "gamepad" : i == 1 ? "headset" : "apps";
-                            clicked => { root.toggle-app-track(i); }
+            Rectangle { x: 0; y: 0; width: 1px; height: 100%; background: Theme.border; }
+            HorizontalLayout {
+                padding-left: 1px;
+                Rectangle {
+                    width: 152px;
+                    background: Theme.sidebar;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 2px;
+                        SideItem { label: "Recording"; icon-name: "record"; active: root.settings-tab == 0; clicked => { root.settings-tab = 0; } }
+                        SideItem { label: "Audio"; icon-name: "headset"; active: root.settings-tab == 1; clicked => { root.settings-tab = 1; } }
+                        SideItem { label: "Save keys"; icon-name: "keyboard"; active: root.settings-tab == 2; clicked => { root.settings-tab = 2; } }
+                        SideItem { label: "Storage"; icon-name: "folder"; active: root.settings-tab == 3; clicked => { root.settings-tab = 3; } }
+                        SideItem { label: "Updates"; icon-name: "update"; active: root.settings-tab == 4; clicked => { root.settings-tab = 4; } }
+                        Rectangle { vertical-stretch: 1; }
+                        Text {
+                            text: "Applies instantly. The folder is picked for you.";
+                            wrap: word-wrap;
+                            font-family: Theme.body-font;
+                            font-size: 11px;
+                            color: Theme.faint;
                         }
                     }
                 }
-                SettingRow {
-                    title: "Microphone";
-                    note: "own audio track";
-                    Choices { options: root.mics; selected: root.mic; picked(i) => { root.set-mic(i); } }
-                }
-                if root.screen-picker: SettingRow {
-                    title: "Screen";
-                    note: "the one a game runs on";
-                    TextButton { height: 28px; label: "Change screen…"; clicked => { root.popover = false; root.change-screen(); } }
-                }
-                Rectangle { height: 1px; background: Theme.divider; }
-                Text {
-                    text: "Applies instantly. The folder is picked for you.";
-                    wrap: word-wrap;
-                    font-family: Theme.body-font;
-                    font-size: 11px;
-                    color: Theme.faint;
-                }
+                Rectangle { width: 1px; background: Theme.divider; }
+                Flickable {
+                    horizontal-stretch: 1;
+                    content-height: settings-body.preferred-height;
+                    settings-body := VerticalLayout {
+                        padding: 20px;
+                        spacing: 16px;
+                        alignment: start;
+                        if root.settings-tab == 0: VerticalLayout {
+                            spacing: 16px;
+                            SettingRow {
+                                title: "Quality";
+                                note: root.quality-note;
+                                Segmented { fill: true; options: ["Light", "High", "Max"]; selected: root.quality; picked(i) => { root.set-quality(i); } }
+                            }
+                            if root.encoder-row: SettingRow {
+                                title: "Encoder";
+                                note: root.encoder-note;
+                                if root.av1: Segmented { fill: true; options: ["AV1", "H.264"]; selected: root.codec; picked(i) => { root.set-codec(i); } }
+                                Text {
+                                    text: root.codec-hint;
+                                    wrap: word-wrap;
+                                    font-family: Theme.body-font;
+                                    font-size: 11px;
+                                    color: Theme.faint;
+                                }
+                            }
+                            SettingRow {
+                                title: "Duration";
+                                note: root.duration-note;
+                                Segmented { fill: true; mono: true; options: ["30 s", "1 m", "2 m", "5 m", "10 m"]; selected: root.duration; picked(i) => { root.set-duration(i); } }
+                            }
+                            SettingRow {
+                                title: "Frame rate";
+                                note: "fps";
+                                Segmented { fill: true; mono: true; options: ["30", "60", "120", "144"]; selected: root.fps-sel; picked(i) => { root.set-fps(i); } }
+                            }
+                            SettingRow {
+                                title: "Resolution";
+                                note: "scales down when smaller";
+                                Segmented { fill: true; mono: true; options: ["Native", "1440p", "1080p", "720p"]; selected: root.resolution; picked(i) => { root.set-resolution(i); } }
+                            }
+                            if root.screen-picker: SettingRow {
+                                title: "Screen";
+                                note: "the one a game runs on";
+                                TextButton { height: 28px; label: "Change screen…"; clicked => { root.settings-open = false; root.change-screen(); } }
+                            }
+                        }
+                        if root.settings-tab == 1: VerticalLayout {
+                            spacing: 16px;
+                            SettingRow {
+                                title: "App audio";
+                                note: "own track each";
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    height: 60px;
+                                    for r[i] in root.app-tracks: SourceTile {
+                                        width: (root.settings-panel-w - 154px - 40px - 12px) / 3;
+                                        item: r;
+                                        icon-name: i == 0 ? "gamepad" : i == 1 ? "headset" : "apps";
+                                        clicked => { root.toggle-app-track(i); }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "Microphone";
+                                note: "own audio track";
+                                Choices { options: root.mics; selected: root.mic; picked(i) => { root.set-mic(i); } }
+                            }
+                        }
+                        if root.settings-tab == 2: VerticalLayout {
+                            spacing: 12px;
+                            for k[i] in root.save-keys: VerticalLayout {
+                                spacing: 4px;
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle {
+                                        horizontal-stretch: 1;
+                                        height: 28px;
+                                        border-radius: 6px;
+                                        background: root.capturing == i ? Theme.key-bg : Theme.sidebar;
+                                        border-width: 1px;
+                                        border-color: root.capturing == i ? Theme.red : Theme.divider;
+                                        Text {
+                                            x: 10px;
+                                            width: parent.width - 20px;
+                                            height: parent.height;
+                                            vertical-alignment: center;
+                                            overflow: elide;
+                                            text: root.capturing == i ? "Press a key…" : k.combo == "" ? "Click to set a key" : k.combo;
+                                            font-family: Theme.mono-font;
+                                            font-size: 12px;
+                                            color: k.combo == "" && root.capturing != i ? Theme.faint : Theme.text;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: pointer;
+                                            clicked => {
+                                                root.capture-error = "";
+                                                root.capturing = i;
+                                                cap-focus.focus();
+                                            }
+                                        }
+                                    }
+                                    if i == 0: Text {
+                                        text: "Whole buffer";
+                                        font-family: Theme.body-font;
+                                        font-size: 11px;
+                                        color: Theme.muted;
+                                        vertical-alignment: center;
+                                    }
+                                    if i > 0: IconButton {
+                                        round: true;
+                                        icon: "close";
+                                        clicked => {
+                                            if root.capturing == i { root.capturing = -1; }
+                                            root.remove-save-key(i);
+                                        }
+                                    }
+                                }
+                                if i > 0: HorizontalLayout {
+                                    spacing: 8px;
+                                    Segmented {
+                                        mono: true;
+                                        options: ["15 s", "30 s", "1 m", "2 m", "5 m"];
+                                        selected: k.secs <= 15 ? 0 : k.secs <= 30 ? 1 : k.secs <= 60 ? 2 : k.secs <= 120 ? 3 : 4;
+                                        picked(j) => { root.set-key-length(i, j); }
+                                    }
+                                    if k.secs > root.seconds: Text {
+                                        text: "saves the whole buffer";
+                                        font-family: Theme.body-font;
+                                        font-size: 10px;
+                                        color: Theme.faint;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                                if k.actual != "": HorizontalLayout {
+                                    spacing: 6px;
+                                    Text {
+                                        text: "Your desktop kept " + k.actual + ".";
+                                        font-family: Theme.body-font;
+                                        font-size: 10px;
+                                        color: Theme.faint;
+                                        vertical-alignment: center;
+                                        horizontal-stretch: 1;
+                                        wrap: word-wrap;
+                                    }
+                                    TextButton {
+                                        height: 22px;
+                                        ghost: true;
+                                        label: "Change in desktop settings…";
+                                        clicked => { root.configure-shortcuts(); }
+                                    }
+                                }
+                                if root.capturing == i && root.capture-error != "": Text {
+                                    text: root.capture-error;
+                                    font-family: Theme.body-font;
+                                    font-size: 10px;
+                                    color: Theme.red;
+                                    wrap: word-wrap;
+                                }
+                            }
+                            // Focus target for the key capture; zero-sized, it only reads keys.
+                            cap-focus := FocusScope {
+                                width: 0;
+                                height: 0;
+                                key-pressed(e) => {
+                                    if root.capturing < 0 { return reject; }
+                                    if e.text == Key.Escape {
+                                        root.capturing = -1;
+                                        return accept;
+                                    }
+                                    if e.text == Key.Backspace {
+                                        root.key-cleared(root.capturing);
+                                        root.capturing = -1;
+                                        return accept;
+                                    }
+                                    // A lone modifier is part of the combo, not the key.
+                                    if e.text == Key.Control || e.text == Key.ControlR || e.text == Key.Shift || e.text == Key.ShiftR || e.text == Key.Alt || e.text == Key.AltGr || e.text == Key.Meta || e.text == Key.MetaR {
+                                        return accept;
+                                    }
+                                    root.capture-error = root.capture-key(root.capturing, e.text, e.modifiers.control, e.modifiers.alt, e.modifiers.shift, e.modifiers.meta);
+                                    if root.capture-error == "" {
+                                        root.capturing = -1;
+                                    }
+                                    return accept;
+                                }
+                            }
+                            if root.save-keys.length < 4: HorizontalLayout {
+                                alignment: start;
+                                TextButton {
+                                    height: 26px;
+                                    ghost: true;
+                                    label: "Add key";
+                                    clicked => { root.add-save-key(); }
+                                }
+                            }
+                        }
+                        if root.settings-tab == 3: VerticalLayout {
+                            spacing: 16px;
+                            SettingRow {
+                                title: "Keep clips";
+                                note: "then they go to the Trash";
+                                Segmented { fill: true; mono: true; options: ["Forever", "7 d", "30 d", "90 d"]; selected: root.keep-clips; picked(i) => { root.set-keep-clips(i); } }
+                            }
+                            SettingRow {
+                                title: "Folder limit";
+                                note: "oldest go first";
+                                Segmented { fill: true; mono: true; options: ["None", "20 GB", "50 GB", "100 GB"]; selected: root.folder-limit; picked(i) => { root.set-folder-limit(i); } }
+                            }
+                            if root.cleanup-note != "": Text {
+                                text: root.cleanup-note;
+                                wrap: word-wrap;
+                                font-family: Theme.body-font;
+                                font-size: 11px;
+                                color: Theme.faint;
+                            }
+                            if root.cleanup-confirm != "": Rectangle {
+                                height: col.preferred-height;
+                                col := VerticalLayout {
+                                    spacing: 8px;
+                                    Text {
+                                        text: root.cleanup-confirm;
+                                        wrap: word-wrap;
+                                        font-family: Theme.body-font;
+                                        font-size: 11px;
+                                        color: Theme.text;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: 8px;
+                                        height: 28px;
+                                        TextButton { height: 28px; label: "Move to Trash"; clicked => { root.cleanup-confirm-yes(); } }
+                                        TextButton { height: 28px; label: "Cancel"; ghost: true; clicked => { root.cleanup-confirm-no(); } }
+                                    }
+                                }
+                            }
+                            SettingRow {
+                                title: "File name";
+                                note: root.filename-preview;
+                                Rectangle {
+                                    height: 28px;
+                                    border-radius: 6px;
+                                    background: Theme.sidebar;
+                                    border-width: 1px;
+                                    border-color: root.filename-error != "" ? Theme.red : Theme.divider;
+                                    filename-input := TextInput {
+                                        x: 10px;
+                                        width: parent.width - 20px;
+                                        height: parent.height;
+                                        vertical-alignment: center;
+                                        text <=> root.filename;
+                                        font-family: Theme.mono-font;
+                                        font-size: 12px;
+                                        color: Theme.text;
+                                        edited => { root.filename-edited(); }
+                                    }
+                                }
+                                if root.filename-error != "": Text {
+                                    text: root.filename-error;
+                                    wrap: word-wrap;
+                                    font-family: Theme.body-font;
+                                    font-size: 10px;
+                                    color: Theme.red;
+                                }
+                            }
+                        }
+                        if root.settings-tab == 4: VerticalLayout {
+                            spacing: 16px;
+                            SettingRow {
+                                title: "Clip Recorder";
+                                note: "v" + root.app-version;
+                                if root.update-status != "": Text {
+                                    text: root.update-status;
+                                    wrap: word-wrap;
+                                    font-family: Theme.body-font;
+                                    font-size: 12px;
+                                    color: root.update-available != "" ? Theme.amber : Theme.muted;
+                                }
+                                if root.update-error != "": Text {
+                                    text: root.update-error;
+                                    wrap: word-wrap;
+                                    font-family: Theme.body-font;
+                                    font-size: 11px;
+                                    color: Theme.red;
+                                }
+                                HorizontalLayout {
+                                    spacing: 8px;
+                                    alignment: start;
+                                    if root.update-available != "" && !root.update-busy: TextButton {
+                                        height: 28px;
+                                        label: "Update to v" + root.update-available;
+                                        clicked => { root.install-update(); }
+                                    }
+                                    TextButton {
+                                        height: 28px;
+                                        ghost: root.update-available != "" && !root.update-busy;
+                                        label: root.update-busy ? "Working…" : "Check for updates";
+                                        clicked => { if !root.update-busy { root.check-update(); } }
+                                    }
+                                }
+                            }
+                            Rectangle { height: 1px; background: Theme.divider; }
+                            HorizontalLayout {
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 2px;
+                                    Text {
+                                        text: "Check automatically";
+                                        font-family: Theme.body-font;
+                                        font-size: 13px;
+                                        font-weight: 600;
+                                        color: Theme.text;
+                                    }
+                                    Text {
+                                        text: "Look for new GitHub releases daily in the background.";
+                                        wrap: word-wrap;
+                                        font-family: Theme.body-font;
+                                        font-size: 11px;
+                                        color: Theme.faint;
+                                    }
+                                }
+                                Toggle {
+                                    y: (parent.height - self.height) / 2;
+                                    checked <=> root.check-updates;
+                                    toggled(on) => { root.set-check-updates(on); }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }
