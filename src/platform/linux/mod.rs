@@ -175,7 +175,7 @@ pub fn state_dir() -> PathBuf {
     std::env::var_os("XDG_STATE_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::home().join(".local").join("state"))
-        .join("clip-recorder")
+        .join("flick")
 }
 
 #[cfg(test)]

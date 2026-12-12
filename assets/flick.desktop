@@ -1,8 +1,8 @@
 [Desktop Entry]
 Type=Application
-Name=Clip Recorder
+Name=Flick
 Comment=Keep the last minute of your screen and save it with Alt+S
-Exec=clip-recorder
+Exec=flick
 Icon=media-record
 Categories=AudioVideo;Recorder;Game;
 StartupNotify=false

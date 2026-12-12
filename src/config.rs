@@ -1,5 +1,5 @@
 //! Persistent settings, written by the settings window and read by the recorder.
-//! Plain `key = value` lines in `~/.config/clip-recorder/config`.
+//! Plain `key = value` lines in `~/.config/flick/config`.
 
 use std::path::PathBuf;
 
@@ -163,8 +163,30 @@ pub fn path() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| crate::home().join(".config"))
-        .join("clip-recorder")
+        .join("flick")
         .join("config")
+}
+
+/// Moves what the app kept under its old name (`clip-recorder`) to the new
+/// `flick` folders, once: settings, state and the thumbnail cache. Does
+/// nothing when the new folder already exists or the old one is missing.
+pub fn migrate_legacy_dirs() {
+    let home = crate::home();
+    let dir = |var: &str, fallback: &[&str]| {
+        std::env::var_os(var)
+            .map(PathBuf::from)
+            .unwrap_or_else(|| fallback.iter().fold(home.clone(), |p, s| p.join(s)))
+    };
+    for base in [
+        dir("XDG_CONFIG_HOME", &[".config"]),
+        dir("XDG_STATE_HOME", &[".local", "state"]),
+        dir("XDG_CACHE_HOME", &[".cache"]),
+    ] {
+        let (old, new) = (base.join("clip-recorder"), base.join("flick"));
+        if old.is_dir() && !new.exists() {
+            let _ = std::fs::rename(&old, &new);
+        }
+    }
 }
 
 fn bool_of(v: &str) -> Option<bool> {

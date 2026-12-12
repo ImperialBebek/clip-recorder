@@ -203,7 +203,11 @@ struct BindSpec {
 
 fn find_global_name(available: &[String], id: &str) -> Option<String> {
     let suffix = format!(":{id}");
-    let preferred = [format!("clip-recorder{suffix}"), format!("{}:{id}", shortcuts::APP_ID)];
+    let preferred = [
+        format!("flick{suffix}"),
+        format!("{}:{id}", shortcuts::APP_ID),
+        format!("clip-recorder{suffix}"),
+    ];
     for p in &preferred {
         if let Some(hit) = available.iter().find(|n| *n == p) {
             return Some(hit.clone());
@@ -252,7 +256,7 @@ fn build_specs(
             };
             Target::Global(name)
         } else {
-            let exe = exe.context("cannot determine clip-recorder executable path")?;
+            let exe = exe.context("cannot determine flick executable path")?;
             let cmd = match secs {
                 None => format!("{} save", shell_quote(exe)),
                 Some(s) => format!("{} save {s}", shell_quote(exe)),
@@ -278,9 +282,9 @@ struct ApplyState {
 async fn clear_runtime_binds(state: &mut ApplyState) {
     if state.uses_lua != Some(false) {
         let resp = request(
-            "eval _G.__clip_recorder_binds = _G.__clip_recorder_binds or {}; \
-             for _, b in ipairs(_G.__clip_recorder_binds) do pcall(function() b:unbind() end) end; \
-             _G.__clip_recorder_binds = {}",
+            "eval _G.__flick_binds = _G.__flick_binds or {}; \
+             for _, b in ipairs(_G.__flick_binds) do pcall(function() b:unbind() end) end; \
+             _G.__flick_binds = {}",
         )
         .await;
         match resp {
@@ -300,9 +304,9 @@ async fn clear_runtime_binds(state: &mut ApplyState) {
 
 fn build_lua_bind_script(specs: &[&BindSpec]) -> String {
     let mut script = String::from(
-        "eval _G.__clip_recorder_binds = _G.__clip_recorder_binds or {}; \
-         for _, b in ipairs(_G.__clip_recorder_binds) do pcall(function() b:unbind() end) end; \
-         _G.__clip_recorder_binds = {",
+        "eval _G.__flick_binds = _G.__flick_binds or {}; \
+         for _, b in ipairs(_G.__flick_binds) do pcall(function() b:unbind() end) end; \
+         _G.__flick_binds = {",
     );
     for s in specs {
         let dsp = match &s.target {
@@ -328,7 +332,7 @@ fn format_conflict_warning(conflicts: &[String]) -> Option<String> {
     let keys = conflicts.join(", ");
     let verb = if conflicts.len() == 1 { "is" } else { "are" };
     Some(format!(
-        "{keys} {verb} already bound in Hyprland — pick another key or bind clip-recorder:save-clip in your Hyprland config"
+        "{keys} {verb} already bound in Hyprland — pick another key or bind flick:save-clip in your Hyprland config"
     ))
 }
 
@@ -441,7 +445,7 @@ pub async fn spawn(bindings: &[(String, Option<u32>)], use_portal_globals: bool)
     } else {
         Some(
             std::env::current_exe()
-                .context("resolve clip-recorder executable")?
+                .context("resolve flick executable")?
                 .display()
                 .to_string(),
         )

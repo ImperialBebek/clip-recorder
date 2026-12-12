@@ -26,21 +26,21 @@ use encoder::Encoder;
 use platform::ipc;
 
 const USAGE: &str = "\
-clip-recorder: keeps the last few seconds of your screen in RAM, saves them on a hotkey
+Flick: keeps the last few seconds of your screen in RAM, saves them on a hotkey
 
 USAGE:
-    clip-recorder [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
-    clip-recorder save [--last <SECS>]  save a clip from the running recorder
-                                    (--last saves only the last SECS, 15-300)
-    clip-recorder pause|resume      pause or resume the buffer (pausing frees its RAM)
-    clip-recorder reselect          choose the screen to record again
-    clip-recorder status            print the recorder's state
-    clip-recorder library           open the clips window
-    clip-recorder update [--check]  install the latest release (or only check for one)
-    clip-recorder --version         print the version
-    clip-recorder quit              stop the running recorder
+    flick [run] [OPTIONS]   start recording (tray icon, Alt+S to save)
+    flick save [--last <SECS>]  save a clip from the running recorder
+                                (--last saves only the last SECS, 15-300)
+    flick pause|resume      pause or resume the buffer (pausing frees its RAM)
+    flick reselect          choose the screen to record again
+    flick status            print the recorder's state
+    flick library           open the clips window
+    flick update [--check]  install the latest release (or only check for one)
+    flick --version         print the version
+    flick quit              stop the running recorder
 
-OPTIONS (override ~/.config/clip-recorder/config for this run):
+OPTIONS (override ~/.config/flick/config for this run):
     -d, --duration <SECS>     seconds kept in the buffer          [default: 60]
     -f, --fps <N>             frame rate cap                      [default: 60]
     -b, --bitrate <KBPS>      video bitrate, overrides the quality preset
@@ -51,7 +51,7 @@ OPTIONS (override ~/.config/clip-recorder/config for this run):
         --mic-device <NAME>   microphone to record, from the library's list [default: system default]
     -o, --output <DIR>        where clips go                      [default: ~/Videos/Clips]
     -k, --hotkey <COMBO>      global save hotkey                  [default: alt+s]
-        --no-hotkey           only save via `clip-recorder save` or SIGUSR1
+        --no-hotkey           only save via `flick save` or SIGUSR1
         --headless            no tray or toasts
         --background          start quietly in the tray (what autostart uses); otherwise the
                               library opens, and onboarding shows on the very first start
@@ -169,34 +169,32 @@ fn run_update(check: bool, notify: bool) -> Result<()> {
     let result = (|| {
         let Some(rel) = update::check()? else {
             say(
-                "Clip Recorder",
-                &format!("clip-recorder {} is up to date", env!("CARGO_PKG_VERSION")),
+                "Flick",
+                &format!("flick {} is up to date", env!("CARGO_PKG_VERSION")),
             );
             return Ok(());
         };
         if check {
-            println!(
-                "update available: v{} (run `clip-recorder update`)",
-                rel.version
-            );
+            println!("update available: v{} (run `flick update`)", rel.version);
             return Ok(());
         }
         println!("installing v{}...", rel.version);
         let path = update::apply(&rel)?;
         say(
-            "Clip Recorder updated",
+            "Flick updated",
             &format!("Updated to v{} ({})", rel.version, path.display()),
         );
         update::restart(&path);
         Ok(())
     })();
     if let (Err(e), true) = (&result, notify) {
-        daemon::notify("Couldn't update Clip Recorder", &format!("{e:#}"));
+        daemon::notify("Couldn't update Flick", &format!("{e:#}"));
     }
     result
 }
 
 fn main() -> ExitCode {
+    config::migrate_legacy_dirs();
     let result = match parse_args() {
         Ok(Cmd::Help) => {
             print!("{USAGE}");
@@ -208,7 +206,7 @@ fn main() -> ExitCode {
             }
         }),
         Ok(Cmd::Version) => {
-            println!("clip-recorder {}", env!("CARGO_PKG_VERSION"));
+            println!("flick {}", env!("CARGO_PKG_VERSION"));
             Ok(())
         }
         Ok(Cmd::Update { check, notify }) => run_update(check, notify),

@@ -1,5 +1,5 @@
-//! Control socket at `$XDG_RUNTIME_DIR/clip-recorder.sock`: one command per
-//! connection, one reply. Used by `clip-recorder save`, the tray menu and the
+//! Control socket at `$XDG_RUNTIME_DIR/flick.sock`: one command per
+//! connection, one reply. Used by `flick save`, the tray menu and the
 //! settings window, and bindable to any compositor shortcut.
 
 use std::io::{Read, Write};
@@ -21,13 +21,13 @@ pub fn socket_path() -> PathBuf {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir);
-    dir.join("clip-recorder.sock")
+    dir.join("flick.sock")
 }
 
 pub fn serve(tx: mpsc::UnboundedSender<Request>) -> Result<()> {
     let path = socket_path();
     if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-        bail!("clip-recorder is already running ({})", path.display());
+        bail!("flick is already running ({})", path.display());
     }
     let _ = std::fs::remove_file(&path);
     let listener =
@@ -61,12 +61,8 @@ pub fn serve(tx: mpsc::UnboundedSender<Request>) -> Result<()> {
 /// Sends `cmd` to the running recorder and returns the body of an `ok` reply.
 pub fn request(cmd: &str) -> Result<String> {
     let path = socket_path();
-    let mut stream = std::os::unix::net::UnixStream::connect(&path).with_context(|| {
-        format!(
-            "clip-recorder is not running (no socket at {})",
-            path.display()
-        )
-    })?;
+    let mut stream = std::os::unix::net::UnixStream::connect(&path)
+        .with_context(|| format!("flick is not running (no socket at {})", path.display()))?;
     stream.write_all(format!("{cmd}\n").as_bytes())?;
     let mut reply = String::new();
     stream.read_to_string(&mut reply)?;
@@ -96,7 +92,7 @@ pub fn status() -> Result<std::collections::HashMap<String, String>> {
 pub fn library_name() -> String {
     use std::os::unix::fs::MetadataExt;
     let uid = std::fs::metadata("/proc/self").map_or(0, |m| m.uid());
-    format!("clip-recorder-library-{uid}")
+    format!("flick-library-{uid}")
 }
 
 /// The library window's abstract socket address.
@@ -168,7 +164,7 @@ mod tests {
 
     #[test]
     fn tell_library_at_round_trip() {
-        let name = format!("clip-recorder-test-{}", std::process::id());
+        let name = format!("flick-test-{}", std::process::id());
         let addr = SocketAddr::from_abstract_name(name.as_bytes()).unwrap();
         let listener = UnixListener::bind_addr(&addr).unwrap();
         let got = std::thread::spawn(move || {
@@ -179,6 +175,6 @@ mod tests {
         });
         assert!(tell_library_at(&name, "quit"));
         assert_eq!(got.join().unwrap(), "quit\n");
-        assert!(!tell_library_at("clip-recorder-nobody-home", "focus"));
+        assert!(!tell_library_at("flick-nobody-home", "focus"));
     }
 }

@@ -1,4 +1,4 @@
-//! The on-screen toast (`clip-recorder osd`). A child process fed one state
+//! The on-screen toast (`flick osd`). A child process fed one state
 //! line at a time on stdin (see `daemon::Osd`).
 //!
 //! It is drawn as a wlr-layer-shell overlay: the compositor places it in the
@@ -400,13 +400,9 @@ impl Wl {
             return;
         }
         let surface = self.compositor.create_surface(qh);
-        let layer = self.layer_shell.create_layer_surface(
-            qh,
-            surface,
-            Layer::Overlay,
-            Some("clip-recorder"),
-            None,
-        );
+        let layer =
+            self.layer_shell
+                .create_layer_surface(qh, surface, Layer::Overlay, Some("flick"), None);
         layer.set_anchor(Anchor::TOP | Anchor::RIGHT);
         layer.set_margin(MARGIN, MARGIN, 0, 0);
         layer.set_size(WIDTH, HEIGHT);

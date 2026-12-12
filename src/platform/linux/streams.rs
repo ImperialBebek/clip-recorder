@@ -277,7 +277,10 @@ fn classify(props: &serde_json::Map<String, Value>, env: &str, own_pid: u32) -> 
     let binary_l = binary.to_lowercase();
     let app = prop(props, "application.name");
     let app_l = app.to_lowercase();
-    if binary_l == "clip-recorder" || app_l == "clip-recorder" {
+    if [binary_l.as_str(), app_l.as_str()]
+        .iter()
+        .any(|n| matches!(*n, "flick" | "clip-recorder"))
+    {
         return None;
     }
     let has_env = |key: &str| {
@@ -351,11 +354,11 @@ mod tests {
 
     #[test]
     fn excludes_our_own_audio() {
-        let own = props("clip-recorder", "clip-recorder", 1234);
+        let own = props("flick", "flick", 1234);
         assert_eq!(classify(&own, "", 1234), None);
         // The library process shares the binary name even with a foreign pid.
         assert_eq!(classify(&own, "", 9999), None);
-        let player = props("clip-recorder", "Audio", 555);
+        let player = props("flick", "Audio", 555);
         assert_eq!(classify(&player, "", 9999), None);
     }
 

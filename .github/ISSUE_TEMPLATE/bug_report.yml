@@ -1,0 +1,47 @@
+name: Bug report
+description: Something does not work
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Flick version
+      description: Output of `flick --version`, and whether it is the tarball, AppImage or built from source
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Distro and desktop
+      description: e.g. Arch, KDE Plasma 6.2 Wayland
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU and driver
+      description: e.g. AMD RX 7800 XT, Mesa 25.0
+    validations:
+      required: true
+  - type: input
+    id: gst
+    attributes:
+      label: GStreamer version
+      description: Output of `gst-inspect-1.0 --version`
+  - type: textarea
+    id: status
+    attributes:
+      label: Output of `flick status`
+      description: Replace your home folder or username in any paths (e.g. `output_abs`) before posting, since issues are public.
+      render: text
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run `GST_DEBUG=3 flick` in a terminal and paste what it prints
+      render: text

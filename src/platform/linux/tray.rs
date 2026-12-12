@@ -78,10 +78,10 @@ fn open_or_focus(token: Option<String>) {
 
 impl ksni::Tray for Tray {
     fn id(&self) -> String {
-        "clip-recorder".into()
+        "flick".into()
     }
     fn title(&self) -> String {
-        "Clip Recorder".into()
+        "Flick".into()
     }
     fn icon_name(&self) -> String {
         if self.setup {
@@ -94,7 +94,7 @@ impl ksni::Tray for Tray {
     }
     fn tool_tip(&self) -> ksni::ToolTip {
         ksni::ToolTip {
-            title: "Clip Recorder".into(),
+            title: "Flick".into(),
             description: if self.setup {
                 "Needs setup: choose a screen".into()
             } else if self.waiting {
@@ -189,7 +189,7 @@ pub async fn spawn(tray: Tray) -> Option<ksni::Handle<Tray>> {
     match tray.spawn().await {
         Ok(h) => Some(h),
         Err(e) => {
-            eprintln!("tray: {e} (no StatusNotifier host; use `clip-recorder menu` instead)");
+            eprintln!("tray: {e} (no StatusNotifier host; use `flick menu` instead)");
             None
         }
     }
